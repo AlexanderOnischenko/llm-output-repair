@@ -86,8 +86,45 @@ def _tokens(text):
             result.append(("syntax", token))
     return result
 
-def _repair_commas(text):
+def _collapse_repeated_array_separators(text):
+    """Propose deleting extra commas in balanced arrays, preserving all other text."""
+    containers = []
+    parts = []
+    start = 0
+    previous = None
+    for match in _TOKEN.finditer(text):
+        token = match.group()
+        if token.isspace():
+            continue
+        if token in ("{", "["):
+            containers.append(token)
+        elif token in ("}", "]"):
+            containers.pop()
+        elif token == previous == "," and containers and containers[-1] == "[":
+            parts.append(text[start:match.start()])
+            start = match.end()
+        previous = token
+    if not parts:
+        return None
+    parts.append(text[start:])
+    return "".join(parts)
+
+
+def _repair_commas(text, *, allow_repeated_array_separators=False):
     """Repair separators without changing any other JSON tokens."""
+    if allow_repeated_array_separators:
+        proposal = _collapse_repeated_array_separators(text)
+        if proposal is not None:
+            # A complete strict decode proves the retained comma separates
+            # two complete values. If more edits are needed, try only the
+            # original repair, starting again from the untouched input.
+            try:
+                _decode(proposal, parse_float=_finite_float)
+            except (ValueError, RecursionError):
+                pass
+            else:
+                return proposal
+
     parts = []
     previous = ""
     pos = 0
@@ -169,7 +206,10 @@ def _conservative_parse(raw):
             strategy = "complete_object"
         except json.JSONDecodeError:
             try:
-                repaired = _repair_commas(candidate)
+                repaired = _repair_commas(
+                    candidate,
+                    allow_repeated_array_separators=candidate == raw.strip(" \t\r\n"),
+                )
                 if _tokens(candidate) != _tokens(repaired):
                     raise ValueError("JSON repair changed content tokens")
                 value = _decode(repaired)

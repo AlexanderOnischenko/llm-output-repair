@@ -54,6 +54,34 @@ class ProposalJsonTests(unittest.TestCase):
             {"a": [{"b": "текст,]"}, {"c": [True, False]}]},
         )
 
+    def test_repeated_array_separators_keep_every_other_character(self):
+        import json
+        from llm_output_repair.controlled_json import _repair_commas
+
+        raw = '{"rows":[[-2, \t, 3],,\r\n,{"text":"keep,,me"}]}'
+        repaired = '{"rows":[[-2, \t 3],\r\n{"text":"keep,,me"}]}'
+        self.assertEqual(
+            _repair_commas(raw, allow_repeated_array_separators=True), repaired
+        )
+        self.assertEqual(parse_proposal_json(raw), json.loads(repaired))
+        with self.assertRaises(json.JSONDecodeError):
+            parse_json(raw, policy="strict")
+
+    def test_repeated_array_separators_do_not_authorize_other_edits(self):
+        for raw in (
+            '{"rows":[,,1]}',
+            '{"rows":[1,,]}',
+            '{"rows":[1,,2,]}',
+            '{"rows":[1,,2 3]}',
+            '{"rows":[1,,2],,"text":"item"}',
+            '{"rows":[1,,2],"text":"item","text":"duplicate"}',
+            '{"rows":[1,,1e400]}',
+            '{"rows":[1,,2}',
+            '{"rows":[1,,2]} trailing prose',
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_proposal_json(raw)
+
     def test_reject_ambiguous_or_incomplete(self):
         for raw in ('{"a":1} {"a":2}', '{"a":1} trailing {"b":2}',
                     '{"a":1} [2]', '{"a":1} true', '{"a":1} 2',
