@@ -15,8 +15,13 @@ cd llm-output-repair
 pip install .
 ~~~
 
-This project has **not been published to PyPI**. Install from a checkout as above,
-or directly from the GitHub repository using `pip install git+https://github.com/AlexanderOnischenko/llm-output-repair.git`.
+Install the [0.2.0 release](https://github.com/AlexanderOnischenko/llm-output-repair/releases/tag/v0.2.0) from GitHub for a pinned version.
+
+~~~bash
+pip install git+https://github.com/AlexanderOnischenko/llm-output-repair.git@v0.2.0
+~~~
+
+The project is distributed through GitHub. See the [changelog](CHANGELOG.md) for compatibility changes.
 
 ~~~python
 from llm_output_repair import repair
@@ -128,8 +133,8 @@ This is a **repair library, not a validator, sandbox or security boundary**.
 
 - Even SAFE cannot guarantee that a malformed response had only one intended meaning.
   Validate against your schema and domain invariants after repair.
-- SAFE JSON rejects incomplete/ambiguous documents, duplicate keys and unsupported
-  content changes. It enforces a 1,000,000-character input cap, but **does not
+- SAFE JSON rejects incomplete or ambiguous documents, duplicate keys, numbers that
+  decode to infinity, and unsupported content changes. It enforces a 1,000,000-character input cap, but **does not
   guarantee hard runtime or memory bounds**.
 - TOLERANT can change values or structure: it may unwrap embedded JSON, drop
   ellipses, strip surrounding prose or alter YAML indentation. It does not enforce
@@ -151,7 +156,7 @@ Public facade (repair / repair_json / repair_yaml)
 
 All runtime code lives under `src/llm_output_repair/`. No Backplane import,
 application configuration, inference provider or domain-specific schema is required.
-Runtime dependencies are `PyYAML`, `pydantic` and `json-repair`.
+Runtime dependencies are `PyYAML` and `pydantic`.
 
 See [architecture and compatibility](docs/architecture.md) and
 [copyable examples](examples/quickstart.py).

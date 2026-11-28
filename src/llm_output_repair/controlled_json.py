@@ -1,8 +1,8 @@
 """Controlled JSON recovery; no application or domain dependencies."""
 import json
 import logging
+import math
 import re
-from json_repair import repair_json
 from .crash_logger import CrashLogger, capture_failure
 from .crash_recorder import CrashRecorder, _capture_failure
 from .extract_json import extract_json_new, quote_unquoted_keys, escape_control_chars_inside_strings, remove_unmatched_brackets
@@ -21,8 +21,17 @@ def _unique(pairs):
 def _constant(value):
     raise ValueError("Non-finite JSON constant")
 
-def _decode(text):
-    return json.loads(text, object_pairs_hook=_unique, parse_constant=_constant)
+def _decode(text, *, parse_float=float, strict=True):
+    return json.loads(
+        text, object_pairs_hook=_unique, parse_constant=_constant, parse_float=parse_float, strict=strict,
+    )
+
+
+def _finite_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite JSON number")
+    return value
 
 def _object_end(text):
     """Find the end of one complete outer object, respecting quoted strings."""
@@ -77,11 +86,139 @@ def _tokens(text):
             result.append(("syntax", token))
     return result
 
+def _reject_ambiguous_array_strings(text):
+    """Reject a repair that would pick a meaning for adjacent array strings."""
+    containers = []
+    previous_string = False
+    end = 0
+    for match in _TOKEN.finditer(text):
+        if match.start() != end:
+            previous_string = False
+        token = match.group()
+        end = match.end()
+        if token.isspace():
+            continue
+        if token in ("{", "["):
+            containers.append(token)
+        elif token in ("}", "]") and containers:
+            containers.pop()
+        is_string = token.startswith('"')
+        if is_string and previous_string and containers and containers[-1] == "[":
+            # A comma would split the values. Escaped boundary quotes could
+            # instead make them one string, so token preservation is insufficient.
+            raise ValueError("Ambiguous adjacent JSON strings in array")
+        previous_string = is_string
+
+
+def _delete_surplus_commas(text):
+    """Propose one kind of comma deletion while preserving all other text."""
+    containers = []
+    deletion_kind = None
+    parts = []
+    start = 0
+    before_previous = previous = ""
+    previous_start = 0
+    for match in _TOKEN.finditer(text):
+        token = match.group()
+        if token.isspace():
+            continue
+        kind = None
+        comma = match.start()
+        if token in ("{", "["):
+            containers.append(token)
+        elif token in ("}", "]"):
+            containers.pop()
+        elif token == previous == "," and containers:
+            kind = containers[-1]
+        elif (
+            token == ":" and previous == "," and before_previous.startswith('"')
+            and containers and containers[-1] == "{"
+        ):
+            kind = ":"
+            comma = previous_start
+        if kind is not None:
+            if deletion_kind is not None and deletion_kind != kind:
+                return None
+            deletion_kind = kind
+            parts.append(text[start:comma])
+            start = comma + 1
+        before_previous, previous = previous, token
+        previous_start = match.start()
+    if not parts:
+        return None
+    parts.append(text[start:])
+    return "".join(parts)
+
+
+def _repair_commas(text, *, allow_surplus_comma_deletion=False):
+    """Repair separators without changing any other JSON tokens."""
+    if allow_surplus_comma_deletion:
+        proposal = _delete_surplus_commas(text)
+        if proposal is not None:
+            # Require a full strict decode: member keys still need their own
+            # colon and value. Further repairs start on the untouched input.
+            try:
+                _decode(proposal, parse_float=_finite_float)
+            except (ValueError, RecursionError):
+                pass
+            else:
+                return proposal
+
+    parts = []
+    previous = ""
+    pos = 0
+    previous_end = 0
+    for match in _TOKEN.finditer(text):
+        if match.start() != pos:
+            raise ValueError("Unsupported JSON repair token")
+        token = match.group()
+        pos = match.end()
+        if token.isspace():
+            continue
+        missing_separator = previous and previous[-1] not in "{[:," and token[0] not in "}]:,"
+        if missing_separator:
+            if match.start() == previous_end and previous[-1].isalnum() and token[0] in "-0123456789tfn":
+                raise ValueError("Adjacent unquoted values require whitespace")
+            parts.append(",")
+        # Preserve the supported leading comma before a quoted object key.
+        if previous == "," and parts[-2] == "{" and token.startswith('"'):
+            parts.pop()
+        if previous == "," and token in ("}", "]") and parts[-2] not in ("{", "[", ":", ","):
+            parts.pop()
+        parts.append(token)
+        previous = token
+        previous_end = pos
+    if pos != len(text):
+        raise ValueError("Unsupported JSON repair token")
+    return "".join(parts)
+
+_LABELED_JSON_FENCE = re.compile(
+    r"([^\W_]+(?:[ \t]+[^\W_]+)*):[ \t]*\r?\n[ \t]*```json[ \t]*\r?\n"
+    r"(.*)\r?\n[ \t]*```",
+    flags=re.IGNORECASE | re.DOTALL,
+)
+
+
 def _conservative_parse(raw):
     text = raw.strip()
+    # A plain heading can be removed only when the fence encloses the
+    # entire strict object and nothing outside it could be another value.
+    envelope = _LABELED_JSON_FENCE.fullmatch(text)
+    if envelope:
+        heading, body = envelope.groups()
+        words = heading.split()
+        if all(word.isalpha() for word in words) and words[0].lower() not in {"true", "false", "null"}:
+            try:
+                value = _decode(body, parse_float=_finite_float)
+            except (ValueError, RecursionError):
+                pass
+            else:
+                if isinstance(value, dict):
+                    return value
+
     text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text, flags=re.IGNORECASE)
     try:
-        value = _decode(text)
+        value = _decode(text, parse_float=_finite_float)
     except json.JSONDecodeError as original:
         if len(text) > MAX_REPAIR_CHARS:
             raise ValueError("JSON repair input too large") from None
@@ -90,7 +227,7 @@ def _conservative_parse(raw):
         # A strictly valid prefix followed only by surplus closing delimiters
         # has one complete value. Require the repair to reproduce that prefix.
         if original.msg == "Extra data" and re.fullmatch(r"[}\]\s]+", tail):
-            value = _decode(candidate)
+            value = _decode(candidate, parse_float=_finite_float)
             repaired = remove_unmatched_brackets(text)
             if repaired.strip() != candidate.strip():
                 raise ValueError("Surplus delimiter repair changed document")
@@ -104,17 +241,20 @@ def _conservative_parse(raw):
                          or re.match(r'^(true|false|null)\b', tail, re.I)):
                 raise ValueError("Ambiguous extra JSON data") from None
         try:
-            value = _decode(candidate)
+            value = _decode(candidate, parse_float=_finite_float)
             strategy = "complete_object"
         except json.JSONDecodeError:
             try:
-                repaired = repair_json(candidate, skip_json_loads=True, ensure_ascii=False)
+                repaired = _repair_commas(
+                    candidate,
+                    allow_surplus_comma_deletion=candidate == raw.strip(" \t\r\n"),
+                )
                 if _tokens(candidate) != _tokens(repaired):
                     raise ValueError("JSON repair changed content tokens")
-                value = _decode(repaired)
+                value = _decode(repaired, parse_float=_finite_float)
             except (ValueError, TypeError, RecursionError):
                 raise ValueError("JSON repair rejected: not a conservative comma repair") from None
-            strategy = "json_repair"
+            strategy = "comma_repair"
         log.warning("Model JSON recovered strategy=%s error=%s chars=%s",
                     strategy, original.msg, len(text))
     if not isinstance(value, dict):
@@ -164,7 +304,7 @@ def _safe_parse(raw, on_rejected=None):
         # A strict decode that rejected duplicate keys/nonfinite values
         # must not be bypassed by a tolerant parser collapsing those keys.
         try:
-            _decode(text)
+            _decode(text, parse_float=_finite_float)
         except json.JSONDecodeError:
             pass
         except ValueError:
@@ -172,7 +312,10 @@ def _safe_parse(raw, on_rejected=None):
         # Valid first object plus extra structured data is ambiguous, not
         # malformed syntax. Keep the previous rejection intact.
         try:
-            _, end = json.JSONDecoder(object_pairs_hook=_unique, parse_constant=_constant).raw_decode(text)
+            decoder = json.JSONDecoder(
+                object_pairs_hook=_unique, parse_constant=_constant, parse_float=_finite_float,
+            )
+            _, end = decoder.raw_decode(text)
         except json.JSONDecodeError:
             pass
         except ValueError:
@@ -192,7 +335,7 @@ def _safe_parse(raw, on_rejected=None):
         def checked_candidate(candidate):
             if original_tokens != _extended_tokens(candidate):
                 raise ValueError("Backplane repair changed content tokens")
-            value = _decode(candidate)
+            value = _decode(candidate, parse_float=_finite_float)
             if not isinstance(value, dict):
                 raise ValueError("Invalid proposal")
             return value
@@ -209,9 +352,9 @@ def _safe_parse(raw, on_rejected=None):
         # Python's strict=False relaxes only literal control characters in
         # strings. It retains all data (including trailing whitespace that
         # the legacy helper may strip) and still rejects duplicate keys,
-        # invalid structure and nonfinite constants via the same hooks.
+        # invalid structure and non-finite numbers via the same hooks.
         try:
-            value = json.loads(text, strict=False, object_pairs_hook=_unique, parse_constant=_constant)
+            value = _decode(text, parse_float=_finite_float, strict=False)
         except (ValueError, RecursionError):
             pass
         else:
@@ -284,7 +427,7 @@ def _parse_json_impl(raw: str, *, policy: str = "safe", expected_type: type = di
     if policy=="safe" and expected_type is not dict:
         raise ValueError("SAFE currently supports object documents only")
     try:
-        value=_decode(raw)
+        value = _decode(raw, parse_float=_finite_float if policy == "safe" else float)
     except json.JSONDecodeError as exc:
         if policy=="strict":
             raise
@@ -292,6 +435,7 @@ def _parse_json_impl(raw: str, *, policy: str = "safe", expected_type: type = di
             on_rejected(ValueError(exc.msg))
         if policy=="safe":
             value=_safe_parse(raw)
+            _reject_ambiguous_array_strings(raw)
         else:
             value=_decode(extract_json_new(raw))
         result=JsonResult(value,True,policy)
