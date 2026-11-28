@@ -82,6 +82,46 @@ class ProposalJsonTests(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 parse_proposal_json(raw)
 
+    def test_safe_rejects_adjacent_strings_in_arrays(self):
+        import json
+
+        for gap in ("", " ", "  ", "\t\r\n"):
+            raw = r'{"nested":[{"items":["one\"two"' + gap + '"" ]}]}'
+            with self.subTest(gap=gap):
+                with self.assertRaisesRegex(ValueError, "Ambiguous adjacent JSON strings in array"):
+                    parse_proposal_json(raw)
+                with self.assertRaises(json.JSONDecodeError):
+                    parse_json(raw, policy="strict")
+
+        expected = {"nested": [{"items": ['one"two', ""]}]}
+        tolerant_raw = r'{"nested":[{"items":["one\"two"' + "\t\r\n" + '"" ]}]}'
+        self.assertEqual(parse_json(tolerant_raw, policy="tolerant").value, expected)
+        self.assertEqual(
+            parse_proposal_json(r'{"nested":[{"items":["one\"two",""]}]}'), expected
+        )
+        self.assertEqual(
+            parse_proposal_json('{"label":"one" "nested":[1 "two"]}'),
+            {"label": "one", "nested": [1, "two"]},
+        )
+
+    def test_safe_checks_adjacency_after_legacy_recovery(self):
+        from unittest.mock import patch
+
+        from llm_output_repair import controlled_json
+
+        raw = '{"items":["one" "two"]}'
+        with (
+            patch.object(controlled_json, "_conservative_parse", side_effect=ValueError),
+            patch.object(
+                controlled_json, "extract_json_new", return_value='{"items":["one","two"]}'
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "Ambiguous adjacent JSON strings in array"):
+                parse_proposal_json(raw)
+            self.assertEqual(
+                parse_json(raw, policy="tolerant").value, {"items": ["one", "two"]}
+            )
+
     def test_reject_ambiguous_or_incomplete(self):
         for raw in ('{"a":1} {"a":2}', '{"a":1} trailing {"b":2}',
                     '{"a":1} [2]', '{"a":1} true', '{"a":1} 2',

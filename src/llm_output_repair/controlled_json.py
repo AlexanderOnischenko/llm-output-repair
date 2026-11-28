@@ -86,6 +86,30 @@ def _tokens(text):
             result.append(("syntax", token))
     return result
 
+def _reject_ambiguous_array_strings(text):
+    """Reject a repair that would pick a meaning for adjacent array strings."""
+    containers = []
+    previous_string = False
+    end = 0
+    for match in _TOKEN.finditer(text):
+        if match.start() != end:
+            previous_string = False
+        token = match.group()
+        end = match.end()
+        if token.isspace():
+            continue
+        if token in ("{", "["):
+            containers.append(token)
+        elif token in ("}", "]") and containers:
+            containers.pop()
+        is_string = token.startswith('"')
+        if is_string and previous_string and containers and containers[-1] == "[":
+            # A comma would split the values. Escaped boundary quotes could
+            # instead make them one string, so token preservation is insufficient.
+            raise ValueError("Ambiguous adjacent JSON strings in array")
+        previous_string = is_string
+
+
 def _collapse_repeated_array_separators(text):
     """Propose deleting extra commas in balanced arrays, preserving all other text."""
     containers = []
@@ -393,6 +417,7 @@ def _parse_json_impl(raw: str, *, policy: str = "safe", expected_type: type = di
             on_rejected(ValueError(exc.msg))
         if policy=="safe":
             value=_safe_parse(raw)
+            _reject_ambiguous_array_strings(raw)
         else:
             value=_decode(extract_json_new(raw))
         result=JsonResult(value,True,policy)
