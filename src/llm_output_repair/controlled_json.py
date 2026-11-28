@@ -110,9 +110,10 @@ def _reject_ambiguous_array_strings(text):
         previous_string = is_string
 
 
-def _collapse_repeated_array_separators(text):
-    """Propose deleting extra commas in balanced arrays, preserving all other text."""
+def _collapse_repeated_separators(text):
+    """Delete surplus commas for one container kind, preserving all other text."""
     containers = []
+    separator_container = None
     parts = []
     start = 0
     previous = None
@@ -124,7 +125,11 @@ def _collapse_repeated_array_separators(text):
             containers.append(token)
         elif token in ("}", "]"):
             containers.pop()
-        elif token == previous == "," and containers and containers[-1] == "[":
+        elif token == previous == "," and containers:
+            current_container = containers[-1]
+            if separator_container is not None and separator_container != current_container:
+                return None
+            separator_container = current_container
             parts.append(text[start:match.start()])
             start = match.end()
         previous = token
@@ -134,14 +139,14 @@ def _collapse_repeated_array_separators(text):
     return "".join(parts)
 
 
-def _repair_commas(text, *, allow_repeated_array_separators=False):
+def _repair_commas(text, *, allow_repeated_separators=False):
     """Repair separators without changing any other JSON tokens."""
-    if allow_repeated_array_separators:
-        proposal = _collapse_repeated_array_separators(text)
+    if allow_repeated_separators:
+        proposal = _collapse_repeated_separators(text)
         if proposal is not None:
-            # A complete strict decode proves the retained comma separates
-            # two complete values. If more edits are needed, try only the
-            # original repair, starting again from the untouched input.
+            # A complete strict decode proves each retained comma separates
+            # complete array values or object members. If more edits are needed,
+            # try only the original repair on the untouched input.
             try:
                 _decode(proposal, parse_float=_finite_float)
             except (ValueError, RecursionError):
@@ -232,7 +237,7 @@ def _conservative_parse(raw):
             try:
                 repaired = _repair_commas(
                     candidate,
-                    allow_repeated_array_separators=candidate == raw.strip(" \t\r\n"),
+                    allow_repeated_separators=candidate == raw.strip(" \t\r\n"),
                 )
                 if _tokens(candidate) != _tokens(repaired):
                     raise ValueError("JSON repair changed content tokens")
