@@ -151,7 +151,7 @@ Public facade (repair / repair_json / repair_yaml)
 
 All runtime code lives under `src/llm_output_repair/`. No Backplane import,
 application configuration, inference provider or domain-specific schema is required.
-Runtime dependencies are `PyYAML`, `pydantic` and `json-repair`.
+Runtime dependencies are `PyYAML` and `pydantic`.
 
 See [architecture and compatibility](docs/architecture.md) and
 [copyable examples](examples/quickstart.py).

@@ -16,7 +16,7 @@
 
 No runtime import points at Backplane, a client, a private prompt or an LLM service.
 Packages needed at runtime are declared in `pyproject.toml`. The base installation includes Pydantic for
-`dump_yaml` and the pinned JSON repair dependency for SAFE compatibility.
+`dump_yaml`. SAFE checks local comma repairs against the source tokens.
 
 ## Default policy decisions
 
