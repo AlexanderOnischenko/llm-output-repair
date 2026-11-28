@@ -61,7 +61,7 @@ class ProposalJsonTests(unittest.TestCase):
         raw = '{"rows":[[-2, \t, 3],,\r\n,{"text":"keep,,me"}]}'
         repaired = '{"rows":[[-2, \t 3],\r\n{"text":"keep,,me"}]}'
         self.assertEqual(
-            _repair_commas(raw, allow_repeated_separators=True), repaired
+            _repair_commas(raw, allow_surplus_comma_deletion=True), repaired
         )
         self.assertEqual(parse_proposal_json(raw), json.loads(repaired))
         with self.assertRaises(json.JSONDecodeError):
@@ -89,7 +89,7 @@ class ProposalJsonTests(unittest.TestCase):
         raw = '{"outer":[{"text":"keep,,me", \t,\r\n"items":[1,2],,,"flag":false}],,"last":null}'
         repaired = '{"outer":[{"text":"keep,,me", \t\r\n"items":[1,2],"flag":false}],"last":null}'
         self.assertEqual(
-            _repair_commas(raw, allow_repeated_separators=True), repaired
+            _repair_commas(raw, allow_surplus_comma_deletion=True), repaired
         )
         self.assertEqual(parse_proposal_json(raw), json.loads(repaired))
         with self.assertRaises(json.JSONDecodeError):
@@ -106,6 +106,37 @@ class ProposalJsonTests(unittest.TestCase):
             '{"x":1,,"x":2}',
             '{"x":1,,"y":1e400}',
             '{"x":1,,"y":2} trailing prose',
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_proposal_json(raw)
+
+    def test_surplus_comma_between_quoted_key_and_colon(self):
+        import json
+        from llm_output_repair.controlled_json import _repair_commas
+
+        raw = r'{"out\"er" , :[{"key,:"' + "\t,\r\n" + r':"keep,:"}]}'
+        repaired = r'{"out\"er"  :[{"key,:"' + "\t\r\n" + r':"keep,:"}]}'
+        self.assertEqual(
+            _repair_commas(raw, allow_surplus_comma_deletion=True), repaired
+        )
+        self.assertEqual(parse_proposal_json(raw), json.loads(repaired))
+        with self.assertRaises(json.JSONDecodeError):
+            parse_json(raw, policy="strict")
+
+    def test_key_colon_comma_removal_does_not_authorize_other_edits(self):
+        for raw in (
+            '{"x":,1}',
+            '{"x",,:1}',
+            '{"x",:1,,"y":2}',
+            '{"x",:[1,,2]}',
+            '{,"x",:1}',
+            '{"x",:1,}',
+            '{"x",:}',
+            '{"x",:1,"x":2}',
+            '{"x",:1e400}',
+            '{"x",:1} trailing prose',
+            '{"x":["word",:1]}',
+            '{"x":1,"y",:2 "z":3}',
         ):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 parse_proposal_json(raw)

@@ -110,43 +110,53 @@ def _reject_ambiguous_array_strings(text):
         previous_string = is_string
 
 
-def _collapse_repeated_separators(text):
-    """Delete surplus commas for one container kind, preserving all other text."""
+def _delete_surplus_commas(text):
+    """Propose one kind of comma deletion while preserving all other text."""
     containers = []
-    separator_container = None
+    deletion_kind = None
     parts = []
     start = 0
-    previous = None
+    before_previous = previous = ""
+    previous_start = 0
     for match in _TOKEN.finditer(text):
         token = match.group()
         if token.isspace():
             continue
+        kind = None
+        comma = match.start()
         if token in ("{", "["):
             containers.append(token)
         elif token in ("}", "]"):
             containers.pop()
         elif token == previous == "," and containers:
-            current_container = containers[-1]
-            if separator_container is not None and separator_container != current_container:
+            kind = containers[-1]
+        elif (
+            token == ":" and previous == "," and before_previous.startswith('"')
+            and containers and containers[-1] == "{"
+        ):
+            kind = ":"
+            comma = previous_start
+        if kind is not None:
+            if deletion_kind is not None and deletion_kind != kind:
                 return None
-            separator_container = current_container
-            parts.append(text[start:match.start()])
-            start = match.end()
-        previous = token
+            deletion_kind = kind
+            parts.append(text[start:comma])
+            start = comma + 1
+        before_previous, previous = previous, token
+        previous_start = match.start()
     if not parts:
         return None
     parts.append(text[start:])
     return "".join(parts)
 
 
-def _repair_commas(text, *, allow_repeated_separators=False):
+def _repair_commas(text, *, allow_surplus_comma_deletion=False):
     """Repair separators without changing any other JSON tokens."""
-    if allow_repeated_separators:
-        proposal = _collapse_repeated_separators(text)
+    if allow_surplus_comma_deletion:
+        proposal = _delete_surplus_commas(text)
         if proposal is not None:
-            # A complete strict decode proves each retained comma separates
-            # complete array values or object members. If more edits are needed,
-            # try only the original repair on the untouched input.
+            # Require a full strict decode: member keys still need their own
+            # colon and value. Further repairs start on the untouched input.
             try:
                 _decode(proposal, parse_float=_finite_float)
             except (ValueError, RecursionError):
@@ -237,7 +247,7 @@ def _conservative_parse(raw):
             try:
                 repaired = _repair_commas(
                     candidate,
-                    allow_repeated_separators=candidate == raw.strip(" \t\r\n"),
+                    allow_surplus_comma_deletion=candidate == raw.strip(" \t\r\n"),
                 )
                 if _tokens(candidate) != _tokens(repaired):
                     raise ValueError("JSON repair changed content tokens")
