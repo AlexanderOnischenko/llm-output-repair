@@ -57,7 +57,8 @@ def _array_choice(split, joined, hint):
                 return lo <= len(array) and (hi is None or len(array) <= hi)
             if fits(split) != fits(joined):
                 return fits(split)
-        elif "items" in hint:
+        elif "items" in hint and "prefixItems" not in hint:
+            # Positional tuples do not have a homogeneous item schema.
             for a, b in zip(split, joined):
                 choice = _array_choice(a, b, hint["items"])
                 if choice is not None:

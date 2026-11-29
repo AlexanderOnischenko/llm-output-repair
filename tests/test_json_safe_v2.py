@@ -137,3 +137,9 @@ def test_schema_options_require_replayable_safe_json():
         repair("{}", format="yaml", schema={})
     with pytest.raises(ValueError):
         repair_json("{}", policy="tolerant", schema={})
+
+
+def test_homogeneous_items_hint_does_not_override_positional_tuple():
+    hint = {"properties": {"rows": {"prefixItems": [{}], "items": exact_items(2)}}}
+    with pytest.raises(ValueError):
+        repair('{"rows":[{"x":["a" "b"]}]}', schema=hint)
