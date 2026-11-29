@@ -54,7 +54,7 @@ def test_dump_has_exact_raw_options_and_no_exception_message(tmp_path):
         "options": {"policy": "safe", "expected_type": "dict"},
     }
     assert dump["observed"] == {"status": "failed", "exception_type": "ValueError"}
-    assert dump["library_version"] == llm_output_repair.__version__ == version("llm-output-repair")
+    assert dump["library_version"] == llm_output_repair.__version__ == version("outputmend")
     assert dump["captured_at"]
     assert dump["source"] == {"project": "fetchgraph"}
 

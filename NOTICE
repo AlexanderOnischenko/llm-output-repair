@@ -1,0 +1,11 @@
+Outputmend (Python import: llm_output_repair)
+
+The standalone repository is https://github.com/AlexanderOnischenko/llm-output-repair.
+
+The JSON and YAML extractors and YAML normalization and transport helpers
+trace back to the Backplane utilities and the standalone extraction commit
+b5d6818cfa7218926fca2ff1a5e47e945eccb5fd in this repository. Subsequent
+changes are recorded in the standalone repository's Git history.
+
+This notice records provenance. License terms, when approved, are supplied
+separately in the LICENSE file and distribution metadata.

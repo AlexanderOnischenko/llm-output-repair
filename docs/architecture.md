@@ -25,8 +25,8 @@ independently of the current candidate generator and its edit-family limits.
 - New `repair(..., format="json")`: SAFE JSON, object-root only.
 - Existing `repair_json(...)`: legacy TOLERANT, to avoid breaking users.
 - New and existing YAML entry points: TOLERANT by default, no SAFE YAML claim.
-- Explicit `strict`: parse without repair. JSON uses duplicate-key and non-finite
-  checks; YAML uses PyYAML's safe loader.
+- Explicit `strict`: parse without repair. JSON rejects duplicate keys and
+  the nonstandard constants NaN and Infinity; YAML uses PyYAML's safe loader.
 
 `parse_json(..., policy="safe")` is still available for callers who need a
 `JsonResult` with recovery metadata. Domain validation remains caller-owned.
@@ -48,6 +48,16 @@ Future changes should include regression tests for both layers. Only promote
 repairs into SAFE when their candidate boundaries, uniqueness and data
 preservation can be checked independently. The proposed schema is a filter
 for otherwise admissible values. Application validation remains caller-owned.
+
+## Distribution compatibility
+
+The PyPI beta distribution is `outputmend`. The import namespace
+`llm_output_repair` and the diagnostic CLI `llm-repair` remain stable.
+Install the renamed distribution in a fresh environment and update any
+dependency declaration that names the old Git distribution. The main parsing
+APIs apply the same input length limit to JSON and YAML. The TOLERANT JSON
+fallback also caps repeated suffix scans. These are input and work checks
+at specific boundaries.
 
 ## Optional crash capture
 

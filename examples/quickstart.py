@@ -1,18 +1,14 @@
-"""Run with: python examples/quickstart.py (after pip install .)."""
+"""Run in an environment where the Outputmend distribution is installed."""
+
 from llm_output_repair import parse_json, repair, repair_json
 
-safe = repair('{"user":"Ada","ids":[1,2,],}')
-assert safe == {"user": "Ada", "ids": [1, 2]}
+result = repair('Result:\n{"items": [1,,2,], "ok": true}')
+assert result == {"items": [1, 2], "ok": True}
 
-strict = repair('{"status":"ok"}', policy="strict")
-assert strict["status"] == "ok"
+assert repair('[1, 2]', policy="strict") == [1, 2]
+assert repair("status: ok\n", format="yaml") == {"status": "ok"}
+assert repair_json('The result: {"status":"ok"}') == {"status": "ok"}
 
-yaml_value = repair("status: ok\n", format="yaml")
-assert yaml_value == {"status": "ok"}
-
-# Legacy applications can request the more permissive extractor explicitly.
-tolerant = repair_json('The result: {"status":"ok"}')
-assert tolerant == strict
-
-details = parse_json('{"user":"Ada",}', policy="safe")
-print(details.value, details.repaired, details.strategy)
+details = parse_json('{"user":"Ada",}')
+assert details.value == {"user": "Ada"} and details.repaired
+print(result)

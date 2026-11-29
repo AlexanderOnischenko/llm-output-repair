@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0b1 (planned)
+
+- Prepare the first PyPI beta as `outputmend`. The import `llm_output_repair`, the
+  `llm-repair` CLI and repair policy defaults stay the same.
+- Apply the existing 1,000,000-character JSON input limit to the legacy JSON
+  extractor and to public YAML parsing. Stop a repeated TOLERANT JSON candidate
+  search when its work budget is exhausted. These cases raise `ValueError`.
+- Verify wheel and source installations independently and add a tag-based
+  publication workflow.
+
 ## 0.2.2
 
 ### Fixed
