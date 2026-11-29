@@ -180,3 +180,9 @@ def test_safe_accepts_verbatim_labeled_copy():
 def test_safe_rejects_unproven_fenced_copy(raw):
     with pytest.raises(ValueError):
         parse_json(raw, schema={"type": "object"})
+
+
+@pytest.mark.parametrize("heading", ["½", "Copy ²", "Ⅳ", "CopⅣy"])
+def test_fenced_copy_rejects_unicode_numerals_in_heading(heading):
+    with pytest.raises(ValueError):
+        parse_json(f"{{}}\n{heading}:\n```json\n{{}}\n```")

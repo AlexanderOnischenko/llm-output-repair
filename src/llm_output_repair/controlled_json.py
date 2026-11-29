@@ -233,7 +233,10 @@ _COPY_FENCE_END = re.compile(r"[ \t]*\r?\n[ \t\r\n]*```")
 def _has_exact_fenced_copy(text, end):
     """The leading object has already passed strict finite, unique-key decoding."""
     opening = _COPY_FENCE_START.match(text, end)
-    if opening is None or _PRESENTATION_SCALAR.search(opening["heading"]):
+    if opening is None:
+        return False
+    heading = opening["heading"]
+    if _PRESENTATION_SCALAR.search(heading) or not all(word.isalpha() for word in heading[:-1].split()):
         return False
     copy_start = opening.end()
     return (
