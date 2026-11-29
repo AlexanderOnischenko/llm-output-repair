@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+### Fixed
+
+- JSON SAFE can combine lossless comma repairs within one object, including repeated separators, missing separators between complete values or members, and commas next to a member's colon.
+- SAFE continues to reject possible missing array values, ambiguous adjacent strings, duplicate keys, and combinations of the new comma repairs with non-JSON whitespace outside strings.
+
 ## 0.2.1
 
 ### Fixed

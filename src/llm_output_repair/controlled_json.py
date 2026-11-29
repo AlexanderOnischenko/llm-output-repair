@@ -118,87 +118,69 @@ def _reject_ambiguous_array_strings(text):
         previous_string = is_string
 
 
-def _delete_surplus_commas(text):
-    """Propose one kind of comma deletion while preserving all other text."""
+def _repair_commas(text):
+    """Normalize separator runs inside one balanced object span."""
     containers = []
-    deletion_kind = None
     parts = []
-    start = 0
-    before_previous = previous = ""
-    previous_start = 0
-    for match in _TOKEN.finditer(text):
-        token = match.group()
-        if token.isspace():
-            continue
-        kind = None
-        comma = match.start()
-        if token in ("{", "["):
-            containers.append(token)
-        elif token in ("}", "]"):
-            containers.pop()
-        elif token == previous == "," and containers:
-            kind = containers[-1]
-        elif (
-            token == ":" and previous == "," and before_previous.startswith('"')
-            and containers and containers[-1] == "{"
-        ):
-            kind = ":"
-            comma = previous_start
-        if kind is not None:
-            if deletion_kind is not None and deletion_kind != kind:
-                return None
-            deletion_kind = kind
-            parts.append(text[start:comma])
-            start = comma + 1
-        before_previous, previous = previous, token
-        previous_start = match.start()
-    if not parts:
-        return None
-    parts.append(text[start:])
-    return "".join(parts)
-
-
-def _repair_commas(text, *, allow_surplus_comma_deletion=False):
-    """Repair separators without changing any other JSON tokens."""
-    if allow_surplus_comma_deletion:
-        proposal = _delete_surplus_commas(text)
-        if proposal is not None:
-            # Require a full strict decode: member keys still need their own
-            # colon and value. Further repairs start on the untouched input.
-            try:
-                _decode(proposal, parse_float=_finite_float)
-            except (ValueError, RecursionError):
-                pass
-            else:
-                return proposal
-
-    parts = []
+    commas = []
+    has_non_json_whitespace = False
+    legacy_whitespace_allowed = True
     previous = ""
-    pos = 0
-    previous_end = 0
+    previous_end = pos = 0
     for match in _TOKEN.finditer(text):
         if match.start() != pos:
             raise ValueError("Unsupported JSON repair token")
         token = match.group()
         pos = match.end()
         if token.isspace():
+            json_whitespace = "".join(ch for ch in token if ch in " \t\r\n")
+            has_non_json_whitespace |= json_whitespace != token
+            parts.append(json_whitespace)
             continue
-        missing_separator = previous and previous[-1] not in "{[:," and token[0] not in "}]:,"
-        if missing_separator:
+        if token == ",":
+            commas.append(len(parts))
+            parts.append(token)
+            continue
+
+        if commas:
+            keep = 1
+            legacy_whitespace_allowed &= len(commas) == 1
+            if containers[-1] == "{":
+                beside_colon = previous == ":" or (token == ":" and previous.startswith('"'))
+                legacy_whitespace_allowed &= not beside_colon
+                if (
+                    (previous == "{" and token.startswith('"'))
+                    or (token == "}" and previous not in ("{", ":"))
+                    or beside_colon
+                ):
+                    keep = 0
+            elif previous == "[" or (token == "]" and len(commas) > 1):
+                raise ValueError("Possible missing JSON array value")
+            elif token == "]":
+                keep = 0
+            for index in commas[keep:]:
+                parts[index] = ""
+            commas.clear()
+        elif previous and previous not in ("{", "[", ":") and token not in ("}", "]", ":"):
             if match.start() == previous_end and previous[-1].isalnum() and token[0] in "-0123456789tfn":
                 raise ValueError("Adjacent unquoted values require whitespace")
             parts.append(",")
-        # Preserve the supported leading comma before a quoted object key.
-        if previous == "," and parts[-2] == "{" and token.startswith('"'):
-            parts.pop()
-        if previous == "," and token in ("}", "]") and parts[-2] not in ("{", "[", ":", ","):
-            parts.pop()
+
+        if token in ("{", "["):
+            containers.append(token)
+        elif token in ("}", "]"):
+            containers.pop()
         parts.append(token)
         previous = token
         previous_end = pos
     if pos != len(text):
         raise ValueError("Unsupported JSON repair token")
+    # Legacy whitespace removal composes with missing separators and single
+    # edge commas. Comma runs and colon repairs require JSON whitespace.
+    if has_non_json_whitespace and not legacy_whitespace_allowed:
+        raise ValueError("Non-JSON whitespace in separator repair")
     return "".join(parts)
+
 
 _OPENING_FENCE = re.compile(r"```(?:json)?\s*$", re.IGNORECASE)
 _CLOSING_FENCE = re.compile(r"(?P<surplus>[}\]\s]*)```")
@@ -310,10 +292,9 @@ def _conservative_parse(raw):
             strategy = "complete_object"
         except json.JSONDecodeError:
             try:
-                repaired = _repair_commas(
-                    candidate,
-                    allow_surplus_comma_deletion=candidate == raw.strip(" \t\r\n"),
-                )
+                # The strict decode below verifies that each remaining key
+                # has a colon and a complete value.
+                repaired = _repair_commas(candidate)
                 if _tokens(candidate) != _tokens(repaired):
                     raise ValueError("JSON repair changed content tokens")
                 value = _decode(repaired, parse_float=_finite_float)

@@ -119,15 +119,33 @@ class ProposalJsonTests(unittest.TestCase):
             {"a": [{"b": "текст,]"}, {"c": [True, False]}]},
         )
 
+    def test_safe_preserves_legacy_non_json_whitespace_repair(self):
+        for raw, expected in (
+            ('{"x":\u00a01}', {"x": 1}),
+            ('{"x":[1\u00a02]}', {"x": [1, 2]}),
+            ('{"x":\u00a01,}', {"x": 1}),
+            ('{"x":[1,,2],"text":"keep\u00a0space"}', {"x": [1, 2], "text": "keep\u00a0space"}),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(parse_json(raw, policy="safe").value, expected)
+
+    def test_safe_rejects_non_json_whitespace_with_comma_runs_or_colon_edits(self):
+        for raw in (
+            '{"x":[1,,\u00a02]}',
+            '{"x":[1,,2],"y":\u00a0true}',
+            '{"x",\u00a0:1}',
+            '{"x":,\u00a01}',
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_json(raw, policy="safe")
+
     def test_repeated_array_separators_keep_every_other_character(self):
         import json
         from llm_output_repair.controlled_json import _repair_commas
 
         raw = '{"rows":[[-2, \t, 3],,\r\n,{"text":"keep,,me"}]}'
         repaired = '{"rows":[[-2, \t 3],\r\n{"text":"keep,,me"}]}'
-        self.assertEqual(
-            _repair_commas(raw, allow_surplus_comma_deletion=True), repaired
-        )
+        self.assertEqual(_repair_commas(raw), repaired)
         self.assertEqual(parse_proposal_json(raw), json.loads(repaired))
         with self.assertRaises(json.JSONDecodeError):
             parse_json(raw, policy="strict")
@@ -149,9 +167,7 @@ class ProposalJsonTests(unittest.TestCase):
 
         raw = '{"outer":[{"text":"keep,,me", \t,\r\n"items":[1,2],,,"flag":false}],,"last":null}'
         repaired = '{"outer":[{"text":"keep,,me", \t\r\n"items":[1,2],"flag":false}],"last":null}'
-        self.assertEqual(
-            _repair_commas(raw, allow_surplus_comma_deletion=True), repaired
-        )
+        self.assertEqual(_repair_commas(raw), repaired)
         self.assertEqual(parse_proposal_json(raw), json.loads(repaired))
         with self.assertRaises(json.JSONDecodeError):
             parse_json(raw, policy="strict")
@@ -171,9 +187,7 @@ class ProposalJsonTests(unittest.TestCase):
 
         raw = r'{"out\"er" , :[{"key,:"' + "\t,\r\n" + r':"keep,:"}]}'
         repaired = r'{"out\"er"  :[{"key,:"' + "\t\r\n" + r':"keep,:"}]}'
-        self.assertEqual(
-            _repair_commas(raw, allow_surplus_comma_deletion=True), repaired
-        )
+        self.assertEqual(_repair_commas(raw), repaired)
         self.assertEqual(parse_proposal_json(raw), json.loads(repaired))
         with self.assertRaises(json.JSONDecodeError):
             parse_json(raw, policy="strict")

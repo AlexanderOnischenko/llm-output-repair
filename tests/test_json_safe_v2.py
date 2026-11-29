@@ -7,17 +7,6 @@ import pytest
 from llm_output_repair import parse_json, repair, repair_json
 
 
-def pending(case_id, raw, expected):
-    return pytest.param(
-        raw,
-        expected,
-        id=case_id,
-        marks=pytest.mark.xfail(
-            strict=True, raises=ValueError, reason=f"SAFE v2 {case_id} is pending"
-        ),
-    )
-
-
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
@@ -26,24 +15,24 @@ def pending(case_id, raw, expected):
         pytest.param('Response data:\n```json\n{"value": 1}\n```\nTruncated output', {"value": 1}, id="V2-E03"),
         pytest.param('Response data:\n```json\n{"value": 1,}\n```', {"value": 1}, id="V2-E04"),
         pytest.param('Ответ модели:\r\n{"nested":[{"flag":false,"note":"сохранить"}]}', {"nested": [{"flag": False, "note": "сохранить"}]}, id="V2-E05"),
-        pending("V2-A01", '{"rows":[1,,2,]}', {"rows": [1, 2]}),
-        pending("V2-A02", '{"rows":[1,,2 3]}', {"rows": [1, 2, 3]}),
-        pending("V2-A03", '{"rows":[1,,2],,"text":"item"}', {"rows": [1, 2], "text": "item"}),
+        pytest.param('{"rows":[1,,2,]}', {"rows": [1, 2]}, id="V2-A01"),
+        pytest.param('{"rows":[1,,2 3]}', {"rows": [1, 2, 3]}, id="V2-A02"),
+        pytest.param('{"rows":[1,,2],,"text":"item"}', {"rows": [1, 2], "text": "item"}, id="V2-A03"),
         pytest.param('{"rows":[1,,2]} trailing prose', {"rows": [1, 2]}, id="V2-A04"),
-        pending("V2-O01", '{,,"x":1}', {"x": 1}),
-        pending("V2-O02", '{"x":1,,}', {"x": 1}),
-        pending("V2-O03", '{"x":1,,"y":2 "z":3}', {"x": 1, "y": 2, "z": 3}),
-        pending("V2-O04", '{"x":1,,"y":2,}', {"x": 1, "y": 2}),
-        pending("V2-O05", '{"x":1,,"y":[2,,3]}', {"x": 1, "y": [2, 3]}),
+        pytest.param('{,,"x":1}', {"x": 1}, id="V2-O01"),
+        pytest.param('{"x":1,,}', {"x": 1}, id="V2-O02"),
+        pytest.param('{"x":1,,"y":2 "z":3}', {"x": 1, "y": 2, "z": 3}, id="V2-O03"),
+        pytest.param('{"x":1,,"y":2,}', {"x": 1, "y": 2}, id="V2-O04"),
+        pytest.param('{"x":1,,"y":[2,,3]}', {"x": 1, "y": [2, 3]}, id="V2-O05"),
         pytest.param('{"x":1,,"y":2} trailing prose', {"x": 1, "y": 2}, id="V2-O06"),
-        pending("V2-C01", '{"x":,1}', {"x": 1}),
-        pending("V2-C02", '{"x",,:1}', {"x": 1}),
-        pending("V2-C03", '{"x",:1,,"y":2}', {"x": 1, "y": 2}),
-        pending("V2-C04", '{"x",:[1,,2]}', {"x": [1, 2]}),
-        pending("V2-C05", '{,"x",:1}', {"x": 1}),
-        pending("V2-C06", '{"x",:1,}', {"x": 1}),
+        pytest.param('{"x":,1}', {"x": 1}, id="V2-C01"),
+        pytest.param('{"x",,:1}', {"x": 1}, id="V2-C02"),
+        pytest.param('{"x",:1,,"y":2}', {"x": 1, "y": 2}, id="V2-C03"),
+        pytest.param('{"x",:[1,,2]}', {"x": [1, 2]}, id="V2-C04"),
+        pytest.param('{,"x",:1}', {"x": 1}, id="V2-C05"),
+        pytest.param('{"x",:1,}', {"x": 1}, id="V2-C06"),
         pytest.param('{"x",:1} trailing prose', {"x": 1}, id="V2-C07"),
-        pending("V2-C08", '{"x":1,"y",:2 "z":3}', {"x": 1, "y": 2, "z": 3}),
+        pytest.param('{"x":1,"y",:2 "z":3}', {"x": 1, "y": 2, "z": 3}, id="V2-C08"),
     ],
 )
 def test_safe_v2_recovers_one_lossless_object(raw, expected):

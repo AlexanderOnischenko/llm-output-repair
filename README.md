@@ -15,10 +15,10 @@ cd llm-output-repair
 pip install .
 ~~~
 
-Install the [0.2.1 release](https://github.com/AlexanderOnischenko/llm-output-repair/releases/tag/v0.2.1) from GitHub for a pinned version.
+Install the [0.2.2 release](https://github.com/AlexanderOnischenko/llm-output-repair/releases/tag/v0.2.2) from GitHub for a pinned version.
 
 ~~~bash
-pip install git+https://github.com/AlexanderOnischenko/llm-output-repair.git@v0.2.1
+pip install git+https://github.com/AlexanderOnischenko/llm-output-repair.git@v0.2.2
 ~~~
 
 The project is distributed through GitHub. See the [changelog](CHANGELOG.md) for compatibility changes.
@@ -45,10 +45,10 @@ know about `extract_json_new` or individual normalization stages.
 | `tolerant` | Existing powerful but potentially lossy heuristic extractor | Existing heuristic normalizer |
 
 The [JSON SAFE v2 contract](docs/json-safe-v2.md) specifies the target behavior.
-Version 0.2.1 implements extraction of a single object from an unambiguous
-text heading, prose or a JSON fence. The [v0.2.0 baseline](docs/json-safe-v2-baseline.json)
-records the original gaps. Schema-aware repair and broader combinations of
-syntax repairs remain pending.
+Version 0.2.2 can extract a single object from unambiguous presentation and
+combine supported separator repairs when all keys and values are preserved.
+The [v0.2.0 baseline](docs/json-safe-v2-baseline.json) records the original gaps.
+Schema-aware repair remains planned.
 
 For new integrations, **JSON defaults to `safe` and YAML defaults to `tolerant`**:
 
