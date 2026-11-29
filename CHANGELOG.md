@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1
+
+### Fixed
+
+- JSON SAFE recovers a complete object under a plain-text heading without a code fence. It also handles unambiguous surrounding prose and labeled JSON fences, including bodies that need an existing SAFE syntax repair.
+- JSON SAFE accounts for surrounding text before repair and continues to reject competing payloads, incomplete structured fragments, duplicate keys and ambiguous values.
+- CrashRecorder reports the installed package version. Wheel metadata and the public Python version share a single source.
+
 ## 0.2.0
 
 ### Added

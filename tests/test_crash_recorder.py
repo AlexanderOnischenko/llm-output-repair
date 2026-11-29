@@ -6,11 +6,13 @@ import json
 import os
 import stat
 from concurrent.futures import ThreadPoolExecutor
+from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+import llm_output_repair
 from llm_output_repair import CrashRecorder, parse_json, repair_json, repair_yaml
 
 BAD_JSON = ' \n{"a": 1'  # deliberately incomplete; preserve leading whitespace
@@ -52,7 +54,7 @@ def test_dump_has_exact_raw_options_and_no_exception_message(tmp_path):
         "options": {"policy": "safe", "expected_type": "dict"},
     }
     assert dump["observed"] == {"status": "failed", "exception_type": "ValueError"}
-    assert dump["library_version"]
+    assert dump["library_version"] == llm_output_repair.__version__ == version("llm-output-repair")
     assert dump["captured_at"]
     assert dump["source"] == {"project": "fetchgraph"}
 

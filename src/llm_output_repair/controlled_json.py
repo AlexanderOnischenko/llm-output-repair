@@ -33,6 +33,14 @@ def _finite_float(token):
         raise ValueError("Non-finite JSON number")
     return value
 
+
+def _decode_prefix(text, start=0):
+    decoder = json.JSONDecoder(
+        object_pairs_hook=_unique, parse_constant=_constant, parse_float=_finite_float,
+    )
+    return decoder.raw_decode(text, start)
+
+
 def _object_end(text):
     """Find the end of one complete outer object, respecting quoted strings."""
     if not text.startswith("{"):
@@ -192,30 +200,87 @@ def _repair_commas(text, *, allow_surplus_comma_deletion=False):
         raise ValueError("Unsupported JSON repair token")
     return "".join(parts)
 
-_LABELED_JSON_FENCE = re.compile(
-    r"([^\W_]+(?:[ \t]+[^\W_]+)*):[ \t]*\r?\n[ \t]*```json[ \t]*\r?\n"
-    r"(.*)\r?\n[ \t]*```",
-    flags=re.IGNORECASE | re.DOTALL,
+_OPENING_FENCE = re.compile(r"```(?:json)?\s*$", re.IGNORECASE)
+_CLOSING_FENCE = re.compile(r"(?P<surplus>[}\]\s]*)```")
+_SURPLUS_CLOSINGS = re.compile(r"[}\]\s]+")
+_PRESENTATION_STRUCTURE = re.compile(r'[{}\[\]"`\\]')
+_PRESENTATION_NUMBER = r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+_PRESENTATION_LITERAL = r"(?:true|false|null)\b"
+_PRESENTATION_FRAGMENT = r"(?:-|t|tr|tru|f|fa|fal|fals|n|nu|nul)"
+_PRESENTATION_SCALAR = re.compile(
+    rf"(?<!\w)(?:{_PRESENTATION_NUMBER}|{_PRESENTATION_LITERAL}|(?:nan|infinity)\b)"
+    rf"|(?:^|(?<=:))[ \t]*{_PRESENTATION_FRAGMENT}[ \t]*\r?$",
+    re.IGNORECASE | re.MULTILINE,
 )
+_PROSE_WORD = r"[^\W\d_]+"
+_PROSE_SCALAR = re.compile(
+    rf"(?<!\w){_PROSE_WORD}[ \t]+(?:"
+    rf"(?P<inline_number>{_PRESENTATION_NUMBER})(?=[ \t]+{_PROSE_WORD})"
+    rf"|{_PROSE_WORD}[ \t]+(?P<scalar>{_PRESENTATION_NUMBER}|{_PRESENTATION_LITERAL})"
+    rf"(?=[ \t]+{_PROSE_WORD}|\.[ \t]*\r?$))",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _check_presentation(text):
+    if not text:
+        return
+    if not text[0].isalpha() or _PRESENTATION_STRUCTURE.search(text):
+        raise ValueError("Ambiguous extra JSON data")
+    # A number or literal can be part of a prose clause. An isolated scalar
+    # or possible fragment after a label could be another value.
+    prose_scalars = {match.start(match.lastgroup) for match in _PROSE_SCALAR.finditer(text)}
+    if any(match.start() not in prose_scalars for match in _PRESENTATION_SCALAR.finditer(text)):
+        raise ValueError("Ambiguous extra JSON data")
+
+
+def _safe_payload(raw):
+    """Account for both sides of one complete, quote-aware object span."""
+    text = raw.strip()
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("Repair requires a complete JSON object")
+
+    prefix = text[:start]
+    opening = _OPENING_FENCE.search(prefix)
+    before = (prefix[:opening.start()] if opening else prefix).strip()
+    _check_presentation(before)
+
+    try:
+        _, end = _decode_prefix(text, start)
+    except (json.JSONDecodeError, RecursionError):
+        end = start + _object_end(text[start:])
+    tail = text[end:]
+    closing = _CLOSING_FENCE.match(tail)
+    surplus = closing.group("surplus") if closing else tail
+    closing_suffix = tail[closing.end():] if closing else tail
+    after = closing_suffix.strip()
+    if before and opening and closing:
+        opening_indent = prefix[:opening.start()].rpartition("\n")[2]
+        if (
+            opening_indent.strip() or "\n" not in opening.group()
+            or "\n" not in surplus or closing_suffix.partition("\n")[0].strip()
+        ):
+            raise ValueError("Ambiguous JSON fence")
+    if surplus.strip() and _SURPLUS_CLOSINGS.fullmatch(surplus):
+        # Preserve the existing strict-object surplus-closings repair.
+        if before or (closing and after):
+            raise ValueError("Ambiguous extra JSON data")
+        return text
+
+    _check_presentation(after)
+    if opening and closing and after and not closing_suffix[0].isspace():
+        raise ValueError("Ambiguous JSON fence")
+    if bool(opening) != bool(closing):
+        if before:
+            raise ValueError("Incomplete JSON fence")
+        # Keep the established handling for a single bare fence edge.
+        return text
+    return text[start:end]
 
 
 def _conservative_parse(raw):
     text = raw.strip()
-    # A plain heading can be removed only when the fence encloses the
-    # entire strict object and nothing outside it could be another value.
-    envelope = _LABELED_JSON_FENCE.fullmatch(text)
-    if envelope:
-        heading, body = envelope.groups()
-        words = heading.split()
-        if all(word.isalpha() for word in words) and words[0].lower() not in {"true", "false", "null"}:
-            try:
-                value = _decode(body, parse_float=_finite_float)
-            except (ValueError, RecursionError):
-                pass
-            else:
-                if isinstance(value, dict):
-                    return value
-
     text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text, flags=re.IGNORECASE)
     try:
         value = _decode(text, parse_float=_finite_float)
@@ -226,7 +291,7 @@ def _conservative_parse(raw):
         candidate, tail = text[:end], text[end:].strip()
         # A strictly valid prefix followed only by surplus closing delimiters
         # has one complete value. Require the repair to reproduce that prefix.
-        if original.msg == "Extra data" and re.fullmatch(r"[}\]\s]+", tail):
+        if original.msg == "Extra data" and _SURPLUS_CLOSINGS.fullmatch(tail):
             value = _decode(candidate, parse_float=_finite_float)
             repaired = remove_unmatched_brackets(text)
             if repaired.strip() != candidate.strip():
@@ -312,10 +377,7 @@ def _safe_parse(raw, on_rejected=None):
         # Valid first object plus extra structured data is ambiguous, not
         # malformed syntax. Keep the previous rejection intact.
         try:
-            decoder = json.JSONDecoder(
-                object_pairs_hook=_unique, parse_constant=_constant, parse_float=_finite_float,
-            )
-            _, end = decoder.raw_decode(text)
+            _, end = _decode_prefix(text)
         except json.JSONDecodeError:
             pass
         except ValueError:
@@ -434,8 +496,9 @@ def _parse_json_impl(raw: str, *, policy: str = "safe", expected_type: type = di
         if on_rejected is not None:
             on_rejected(ValueError(exc.msg))
         if policy=="safe":
-            value=_safe_parse(raw)
-            _reject_ambiguous_array_strings(raw)
+            payload = _safe_payload(raw)
+            value = _safe_parse(payload)
+            _reject_ambiguous_array_strings(payload)
         else:
             value=_decode(extract_json_new(raw))
         result=JsonResult(value,True,policy)

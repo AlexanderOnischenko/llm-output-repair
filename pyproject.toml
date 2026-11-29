@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-output-repair"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Deterministic extraction and heuristic repair of structured LLM output"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,6 +29,9 @@ Issues = "https://github.com/AlexanderOnischenko/llm-output-repair/issues"
 
 [project.scripts]
 llm-repair = "llm_output_repair.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "llm_output_repair._version.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]

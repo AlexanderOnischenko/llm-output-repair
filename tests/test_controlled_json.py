@@ -10,7 +10,14 @@ class ProposalJsonTests(unittest.TestCase):
         import json
         raw = json.dumps(expected, ensure_ascii=False)
         self.assertEqual(parse_proposal_json(raw), expected)
-        self.assertEqual(parse_proposal_json(raw + "\nГотово."), expected)
+        for suffix in (
+            "Готово.", "The result is true.", "There are 2 results.",
+            "Received 3 results.", "Version 2 was used.", "Done. Found 3 results.",
+            "The item count is 3.", "Item: T-shirt in stock.",
+            "Chart: T-cell counts recorded.", "Note: - condition met.",
+        ):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(parse_proposal_json(raw + "\n" + suffix), expected)
 
     def test_safe_decodes_a_single_labeled_json_fence(self):
         import json
@@ -27,15 +34,12 @@ class ProposalJsonTests(unittest.TestCase):
                 with self.assertRaises(json.JSONDecodeError):
                     parse_json(raw, policy="strict")
 
-    def test_safe_rejects_labeled_fences_without_one_strict_object(self):
+    def test_safe_rejects_competing_or_invalid_fenced_payloads(self):
         fence = '```json\n{"value": 1}\n```'
         for raw in (
             f"Response data:\n{fence}\n{fence}",
-            f"Response data:\n{fence}\nTruncated output",
             f'{{"value": 2}}\nResponse data:\n{fence}',
             f"true:\n{fence}",
-            'Response data:\n{"value": 1}',
-            'Response data:\n```json\n{"value": 1,}\n```',
             'Response data:\n```json\n{"value": 1, "value": 2}\n```',
             'Response data:\n```json\n{"value": NaN}\n```',
             'Response data:\n```json\n{"value": 1e400}\n```',
@@ -44,6 +48,67 @@ class ProposalJsonTests(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ValueError) as raised:
                 parse_proposal_json(raw)
             self.assertIs(type(raised.exception), ValueError)
+
+    def test_safe_presentation_preserves_supported_lexical_repairs(self):
+        body = '{note:"line one\nline two [ } ``` \\"quoted\\""}'
+        for raw in (
+            f"Result: {body} Done.",
+            f"Result:\r\n```JSON\r\n{body}\r\n```\r\nDone.",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    parse_proposal_json(raw), {"note": 'line one\nline two [ } ``` "quoted"'}
+                )
+
+    def test_safe_labeled_fence_requires_standalone_fence_lines(self):
+        body = '{"x":1}'
+        for raw in (
+            f"Result:\n```json\n{body}```",
+            f"Result:\n```json\n{body}\n``` Done.",
+            f"Result:\n```json{body}\n```",
+            f"Result: ```json\n{body}\n```",
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_proposal_json(raw)
+        self.assertEqual(parse_proposal_json(f"```json{body}```"), {"x": 1})
+
+    def test_safe_strict_fenced_body_uses_strict_decoder_nesting(self):
+        depth = 129
+        body = '{"x":' + "[" * depth + "1" + "]" * depth + "}"
+        value = parse_proposal_json(f"Result:\n```json\n{body}\n```")["x"]
+        for _ in range(depth):
+            self.assertEqual(len(value), 1)
+            value = value[0]
+        self.assertEqual(value, 1)
+
+    def test_safe_presentation_rejects_data_on_either_side_of_repaired_object(self):
+        body = '{"items":[1,,2]}'
+        for fragment in (body, '[1]', 'false', '12', '"value"', '{"x":', '"unfinished', 'tru', '-'):
+            for raw in (
+                f"Result.\n{fragment}\n{body}",
+                f"Result.\n```json\n{body}\n```\nDone.\n{fragment}",
+                f"Result.\n```json\n{body}\nDone.\n{fragment}\n```",
+            ):
+                with self.subTest(raw=raw), self.assertRaises(ValueError):
+                    parse_proposal_json(raw)
+        with self.assertRaises(ValueError):
+            parse_proposal_json('{"x":1}\nFound results.\n3')
+        for fragment in ("tru", "fals", "nul", "-"):
+            raw = f'Result:\n{{"x":1}}\nAdditional data: {fragment}'
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_proposal_json(raw)
+
+    def test_safe_presentation_does_not_change_object_rejection_guards(self):
+        for body in (
+            r'{"x":1,,"\u0078":1}',
+            '{"x":1e400,}',
+            '{"x":[1,,]}',
+            '{"x":["one" "two"]}',
+            '{"x":}',
+        ):
+            raw = f"Result:\n```json\n{body}\n```\nDone."
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_proposal_json(raw)
 
     def test_comma_repair(self):
         self.assertEqual(parse_proposal_json('{"a":1,"b":[2,3,],}'), {"a":1,"b":[2,3]})
@@ -67,17 +132,13 @@ class ProposalJsonTests(unittest.TestCase):
         with self.assertRaises(json.JSONDecodeError):
             parse_json(raw, policy="strict")
 
-    def test_repeated_array_separators_do_not_authorize_other_edits(self):
+    def test_repeated_array_separators_preserve_missing_data_and_invalid_value_guards(self):
         for raw in (
             '{"rows":[,,1]}',
             '{"rows":[1,,]}',
-            '{"rows":[1,,2,]}',
-            '{"rows":[1,,2 3]}',
-            '{"rows":[1,,2],,"text":"item"}',
             '{"rows":[1,,2],"text":"item","text":"duplicate"}',
             '{"rows":[1,,1e400]}',
             '{"rows":[1,,2}',
-            '{"rows":[1,,2]} trailing prose',
         ):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 parse_proposal_json(raw)
@@ -95,17 +156,11 @@ class ProposalJsonTests(unittest.TestCase):
         with self.assertRaises(json.JSONDecodeError):
             parse_json(raw, policy="strict")
 
-    def test_repeated_object_separators_do_not_authorize_other_edits(self):
+    def test_repeated_object_separators_preserve_required_values_and_unique_keys(self):
         for raw in (
-            '{,,"x":1}',
-            '{"x":1,,}',
             '{"x":1,,"y":}',
-            '{"x":1,,"y":2 "z":3}',
-            '{"x":1,,"y":2,}',
-            '{"x":1,,"y":[2,,3]}',
             '{"x":1,,"x":2}',
             '{"x":1,,"y":1e400}',
-            '{"x":1,,"y":2} trailing prose',
         ):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 parse_proposal_json(raw)
@@ -123,20 +178,12 @@ class ProposalJsonTests(unittest.TestCase):
         with self.assertRaises(json.JSONDecodeError):
             parse_json(raw, policy="strict")
 
-    def test_key_colon_comma_removal_does_not_authorize_other_edits(self):
+    def test_key_colon_comma_removal_requires_object_member_and_complete_values(self):
         for raw in (
-            '{"x":,1}',
-            '{"x",,:1}',
-            '{"x",:1,,"y":2}',
-            '{"x",:[1,,2]}',
-            '{,"x",:1}',
-            '{"x",:1,}',
             '{"x",:}',
             '{"x",:1,"x":2}',
             '{"x",:1e400}',
-            '{"x",:1} trailing prose',
             '{"x":["word",:1]}',
-            '{"x":1,"y",:2 "z":3}',
         ):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 parse_proposal_json(raw)

@@ -1,0 +1,218 @@
+{
+  "contract": "json-safe-v2/1",
+  "base_tag": "v0.2.0",
+  "base_commit": "16562cc8c4f26fe5f794969ceaa6278b30568691",
+  "base_tree": "1a46f76625ee50ae2521fda2952c91e1c7cd70ba",
+  "runtime": {
+    "llm-output-repair": "0.2.0",
+    "pytest": "8.4.2",
+    "PyYAML": "6.0.3",
+    "pydantic": "2.12.5"
+  },
+  "python": "3.12.2",
+  "wheel_sha256": "e4172c68654ed47d7009171d3fa405edebdfe85f9cb3d716a9fe5bfa5a604eac",
+  "pytest_environment": {
+    "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"
+  },
+  "test_file_sha256": {
+    "tests/test_controlled_json.py": "da85c469fc97ddbc5f2518c88c3f6f49bb394ac7d7c6f0c4f3771fccef0381e2",
+    "tests/test_json_safe_v2.py": "c86c12c8132184773a2e0c1168aa42fd4239f0d8d9da5030983043ff20dfa23c"
+  },
+  "runs": [
+    {
+      "command": "python -m pytest -q -p no:cacheprovider",
+      "scope": "unaltered tag tests",
+      "passed": 152,
+      "failed": 0,
+      "exit": 0
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider",
+      "scope": "contract branch tests",
+      "passed": 165,
+      "xfailed": 34,
+      "failed": 0,
+      "exit": 0
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider --runxfail tests/test_json_safe_v2.py",
+      "scope": "unmasked contract tests",
+      "passed": 13,
+      "expected_red": 34,
+      "unexpected_red": 0,
+      "exit": 1
+    }
+  ],
+  "expected_red": [
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-E01]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: Repair requires a complete JSON object"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-E02]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: Repair requires a complete JSON object"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-E03]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: Repair requires a complete JSON object"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-E04]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: Repair requires a complete JSON object"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-E05]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: Repair requires a complete JSON object"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-A01]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-A02]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-A03]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-A04]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-O01]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-O02]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-O03]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-O04]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-O05]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-O06]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-C01]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-C02]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-C03]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-C04]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-C05]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-C06]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-C07]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_recovers_one_lossless_object[V2-C08]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: JSON repair rejected: not a conservative comma repair"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_facades_accept_the_same_envelope[repair]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: Repair requires a complete JSON object"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_facades_accept_the_same_envelope[repair_json]",
+      "blocked_by": "SAFE_rejects_required_recovery",
+      "observed": "ValueError: Repair requires a complete JSON object"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_schema_can_resolve_two_supported_interpretations",
+      "blocked_by": "schema_keyword_absent",
+      "observed": "TypeError: parse_json() got an unexpected keyword argument 'schema'"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_schema_cannot_override_data_guards[two-valid-candidates]",
+      "blocked_by": "schema_keyword_absent",
+      "observed": "TypeError: parse_json() got an unexpected keyword argument 'schema'"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_schema_cannot_override_data_guards[zero-valid-candidates]",
+      "blocked_by": "schema_keyword_absent",
+      "observed": "TypeError: parse_json() got an unexpected keyword argument 'schema'"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_schema_cannot_override_data_guards[valid-json-still-checked]",
+      "blocked_by": "schema_keyword_absent",
+      "observed": "TypeError: parse_json() got an unexpected keyword argument 'schema'"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_schema_cannot_override_data_guards[no-default]",
+      "blocked_by": "schema_keyword_absent",
+      "observed": "TypeError: parse_json() got an unexpected keyword argument 'schema'"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_schema_cannot_override_data_guards[no-coercion]",
+      "blocked_by": "schema_keyword_absent",
+      "observed": "TypeError: parse_json() got an unexpected keyword argument 'schema'"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_schema_cannot_override_data_guards[no-duplicate-override]",
+      "blocked_by": "schema_keyword_absent",
+      "observed": "TypeError: parse_json() got an unexpected keyword argument 'schema'"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_schema_cannot_override_data_guards[no-selection-between-documents]",
+      "blocked_by": "schema_keyword_absent",
+      "observed": "TypeError: parse_json() got an unexpected keyword argument 'schema'"
+    },
+    {
+      "node": "tests/test_json_safe_v2.py::test_safe_v2_schema_cannot_override_data_guards[no-remote-ref]",
+      "blocked_by": "schema_keyword_absent",
+      "observed": "TypeError: parse_json() got an unexpected keyword argument 'schema'"
+    }
+  ]
+}

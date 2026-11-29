@@ -16,7 +16,9 @@
 
 No runtime import points at Backplane, a client, a private prompt or an LLM service.
 Packages needed at runtime are declared in `pyproject.toml`. The base installation includes Pydantic for
-`dump_yaml`. SAFE checks local comma repairs against the source tokens.
+`dump_yaml`. The v0.2.0 baseline checks local comma repairs against source tokens.
+The [JSON SAFE v2 contract](json-safe-v2.md) defines the required behavior
+independently of the current candidate generator and its edit-family limits.
 
 ## Default policy decisions
 
@@ -43,7 +45,9 @@ No breaking renames or moves of existing modules in this step. In particular,
 a decoded object, and `extract_yaml_new` returns a decoded Python value.
 
 Future changes should include regression tests for both layers. Only promote
-heuristics into SAFE when their accepted edits can be checked independently.
+repairs into SAFE when their candidate boundaries, uniqueness and data
+preservation can be checked independently. The proposed schema is a filter
+for otherwise admissible values. Application validation remains caller-owned.
 
 ## Optional crash capture
 
