@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - SAFE recognizes a strict object followed by a labeled JSON fence containing
   its verbatim copy. Bare repetitions and differing or partial copies still

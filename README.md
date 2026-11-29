@@ -7,15 +7,14 @@ application's own schema or domain validation.
 
 ## Install
 
-Install the published beta in a fresh Python 3.11–3.13 environment:
+Install the package in a fresh Python 3.11–3.13 environment:
 
 ```sh
 python -m venv .venv
-.venv/bin/python -m pip install structured-output-repair==0.3.0b1
+.venv/bin/python -m pip install structured-output-repair==0.4.0
 ```
 
-On Windows, use `.venv\Scripts\python.exe`. To try a local beta build before
-publication, install its `structured_output_repair-0.3.0b1-py3-none-any.whl` by path instead.
+On Windows, use `.venv\Scripts\python.exe`. For a local build, install the wheel by its file path.
 
 The distribution is named **`structured-output-repair`**. The Python import remains
 **`llm_output_repair`** and the diagnostic command remains **`llm-repair`**.
@@ -53,7 +52,7 @@ also handles supported combinations of missing and redundant separators where
 keys and values are already present. It may reject malformed text that an
 application could interpret using more context. In the development version, a strict object may be repeated verbatim after a
 prose heading in a labeled JSON code fence. Bare repetitions and differences
-inside the fenced copy cause a refusal. Starting with the development version `0.3.0b2.dev0`, JSON SAFE accepts
+inside the fenced copy cause a refusal. JSON SAFE accepts
 an optional JSON Schema hint, for example
 `repair(raw, schema=Plan.model_json_schema())`. Valid objects and unique syntax
 repairs retain every field, including undeclared properties. For adjacent
@@ -61,7 +60,7 @@ strings in an array, inline array-length hints can disambiguate two readings.
 Validate the returned value in your application. CrashRecorder stores the hint
 with the original input for replay.
 The [SAFE v2 design contract](https://github.com/AlexanderOnischenko/llm-output-repair/blob/main/docs/json-safe-v2.md)
-includes future behavior beyond this beta.
+includes future behavior beyond this release.
 
 Use `parse_json(raw, policy="safe")` for a `JsonResult` with `value`,
 `repaired` and `strategy`. Its default expected root is `dict`. For
