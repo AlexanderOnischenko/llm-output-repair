@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.3.0b1 (planned)
+## Unreleased
+
+- Accept a JSON Schema hint in JSON SAFE. Preserve valid objects and unique
+  syntax repairs regardless of their shape. Record hints for offline replay
+  and use array length hints to resolve one adjacent-string ambiguity.
+
+## 0.3.0b1
 
 - License the standalone library under MIT and include its provenance notice.
 - Prepare the first PyPI beta as `structured-output-repair`. The import

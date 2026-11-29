@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Mapping
 
+from ._grammar import check_schema
+
 SCHEMA_VERSION = 1
 _ALLOWED_OPERATIONS = frozenset({"parse_json", "repair_json", "repair_yaml"})
 
@@ -117,7 +119,7 @@ class CrashRecorder:
         operation: str,
         raw: str,
         error: Exception,
-        options: Mapping[str, str] | None = None,
+        options: Mapping[str, object] | None = None,
     ) -> Path | None:
         """Best-effort atomic save; return the dump path or None if not saved.
 
@@ -131,7 +133,7 @@ class CrashRecorder:
             return None
 
     def _write(
-        self, operation: str, raw: str, error: Exception, options: Mapping[str, str]
+        self, operation: str, raw: str, error: Exception, options: Mapping[str, object]
     ) -> Path | None:
         if operation not in _ALLOWED_OPERATIONS or not isinstance(raw, str):
             return None
@@ -141,9 +143,13 @@ class CrashRecorder:
         if any(
             not isinstance(k, str) or not isinstance(v, str)
             or len(k) + len(v) > self.max_dump_bytes
-            for k, v in options.items()
+            for k, v in options.items() if k != "schema"
         ):
             return None
+        if "schema" in options:
+            if operation != "parse_json" or options.get("policy") != "safe":
+                return None
+            check_schema(options["schema"])
         inputs = {"raw": raw, "options": dict(options)}
         identity = {"schema_version": SCHEMA_VERSION, "operation": operation, "input": inputs}
         canonical = json.dumps(identity, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
@@ -198,7 +204,7 @@ def _capture_failure(
     operation: str,
     raw: object,
     error: Exception,
-    options: Mapping[str, str] | None = None,
+    options: Mapping[str, object] | None = None,
 ) -> None:
     """Internal parser boundary: diagnostics must not affect behavior."""
     if recorder is None or not isinstance(raw, str):

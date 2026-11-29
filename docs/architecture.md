@@ -46,8 +46,7 @@ a decoded object, and `extract_yaml_new` returns a decoded Python value.
 
 Future changes should include regression tests for both layers. Only promote
 repairs into SAFE when their candidate boundaries, uniqueness and data
-preservation can be checked independently. The proposed schema is a filter
-for otherwise admissible values. Application validation remains caller-owned.
+preservation can be checked independently. An optional JSON schema hint applies only to competing syntax interpretations. Application validation remains caller-owned.
 
 ## Distribution compatibility
 

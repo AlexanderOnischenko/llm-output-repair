@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import re
+from ._grammar import check_schema, resolve_array_strings
 from ._limits import MAX_INPUT_CHARS as MAX_REPAIR_CHARS, check_input_size
 from .crash_logger import CrashLogger, capture_failure
 from .crash_recorder import CrashRecorder, _capture_failure
@@ -94,10 +95,12 @@ def _tokens(text):
             result.append(("syntax", token))
     return result
 
-def _reject_ambiguous_array_strings(text):
-    """Reject a repair that would pick a meaning for adjacent array strings."""
+def _ambiguous_array_boundary(text):
+    """Locate one ambiguous quote boundary before applying any repair."""
     containers = []
     previous_string = False
+    previous_end = 0
+    boundary = None
     end = 0
     for match in _TOKEN.finditer(text):
         if match.start() != end:
@@ -114,8 +117,12 @@ def _reject_ambiguous_array_strings(text):
         if is_string and previous_string and containers and containers[-1] == "[":
             # A comma would split the values. Escaped boundary quotes could
             # instead make them one string, so token preservation is insufficient.
-            raise ValueError("Ambiguous adjacent JSON strings in array")
+            if boundary is not None:
+                raise ValueError("Multiple ambiguous JSON string boundaries")
+            boundary = previous_end, match.start()
         previous_string = is_string
+        previous_end = end
+    return boundary
 
 
 def _repair_commas(text):
@@ -426,17 +433,22 @@ class JsonResult:
     strategy: str
 
 def parse_json(raw: str, *, policy: str = "safe", expected_type: type = dict,
-               on_rejected=None, crash_logger: CrashLogger | None = None,
+               schema: dict[str, Any] | None = None, on_rejected=None, crash_logger: CrashLogger | None = None,
                recorder: CrashRecorder | None = None) -> JsonResult:
     """Parse JSON and optionally record terminal failures in a caller-owned folder.
 
-    Crash recording is opt-in through recorder or crash_logger.
+    A JSON schema hint can disambiguate SAFE repairs. Domain validation
+    belongs to the caller. Crash recording is opt-in through recorder or crash_logger.
     Intermediate parse attempts that later recover are not recorded.
     """
+    if schema is not None:
+        if policy != "safe":
+            raise ValueError("schema is supported for JSON SAFE only")
+        check_schema(schema)
     try:
         return _parse_json_impl(
             raw, policy=policy, expected_type=expected_type,
-            on_rejected=on_rejected,
+            on_rejected=on_rejected, schema=schema,
         )
     except Exception as error:
         if recorder is not None:
@@ -447,6 +459,7 @@ def parse_json(raw: str, *, policy: str = "safe", expected_type: type = dict,
                 error=error,
                 options={
                     "policy": policy,
+                    **({"schema": schema} if schema is not None else {}),
                     "expected_type": getattr(expected_type, "__name__", type(expected_type).__name__),
                 },
             )
@@ -455,7 +468,7 @@ def parse_json(raw: str, *, policy: str = "safe", expected_type: type = dict,
 
 
 def _parse_json_impl(raw: str, *, policy: str = "safe", expected_type: type = dict,
-                     on_rejected=None) -> JsonResult:
+                     on_rejected=None, schema=None) -> JsonResult:
     """Strict first; SAFE checks admissible edits; TOLERANT uses legacy extraction.
 
     SAFE currently supports object documents only. It rejects ambiguous or
@@ -479,8 +492,13 @@ def _parse_json_impl(raw: str, *, policy: str = "safe", expected_type: type = di
             on_rejected(ValueError(exc.msg))
         if policy=="safe":
             payload = _safe_payload(raw)
+            boundary = _ambiguous_array_boundary(payload)
+            if boundary is not None:
+                value = resolve_array_strings(
+                    payload, boundary, schema, _safe_parse
+                )
+                return JsonResult(value, True, "grammar")
             value = _safe_parse(payload)
-            _reject_ambiguous_array_strings(payload)
         else:
             value=_decode(extract_json_new(raw))
         result=JsonResult(value,True,policy)

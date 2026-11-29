@@ -7,8 +7,7 @@ application's own schema or domain validation.
 
 ## Install
 
-The first PyPI beta is planned as `structured-output-repair==0.3.0b1`. Once it is
-published, install it in a fresh Python 3.11–3.13 environment:
+Install the published beta in a fresh Python 3.11–3.13 environment:
 
 ```sh
 python -m venv .venv
@@ -38,7 +37,8 @@ assert result == {"items": [1, 2], "ok": True}
 
 `repair()` returns the decoded Python value. It defaults to SAFE for JSON
 and TOLERANT for YAML. The named helpers `repair_json()` and
-`repair_yaml()` retain their historical TOLERANT defaults.
+`repair_yaml()` retain their historical TOLERANT defaults for plain calls.
+With a schema hint, `repair_json(raw, schema=hint)` defaults to SAFE.
 
 ## Choose a policy
 
@@ -52,7 +52,13 @@ SAFE can handle supported headings, fences and prose around one object. It
 also handles supported combinations of missing and redundant separators where
 keys and values are already present. It may reject malformed text that an
 application could interpret using more context. Even two identical JSON
-documents in one response are rejected. Schema-aware repair remains planned.
+documents in one response are rejected. Starting with the development version `0.3.0b2.dev0`, JSON SAFE accepts
+an optional JSON Schema hint, for example
+`repair(raw, schema=Plan.model_json_schema())`. Valid objects and unique syntax
+repairs retain every field, including undeclared properties. For adjacent
+strings in an array, inline array-length hints can disambiguate two readings.
+Validate the returned value in your application. CrashRecorder stores the hint
+with the original input for replay.
 The [SAFE v2 design contract](https://github.com/AlexanderOnischenko/llm-output-repair/blob/main/docs/json-safe-v2.md)
 includes future behavior beyond this beta.
 

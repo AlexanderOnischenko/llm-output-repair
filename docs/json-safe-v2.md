@@ -1,4 +1,4 @@
-# JSON SAFE product contract v2
+# JSON SAFE product contract v2.1
 
 **Target behavior.** Package v0.2.0 is the implementation baseline. Tests mark
 requirements that still need implementation. This contract version is
@@ -8,11 +8,11 @@ independent of the package version.
 
 | Rule | Required behavior |
 | --- | --- |
-| SAFE-01 | Recover one JSON object deterministically and locally, without inference. An already valid object passes through unchanged when it satisfies supplied constraints. SAFE remains object-root only. |
+| SAFE-01 | Recover one JSON object deterministically and locally, without inference. An already valid object passes through unchanged with every original field and type. SAFE remains object-root only. |
 | SAFE-02 | A complete object can occur under a plain text heading without a code fence or in a fenced block. Remove surrounding text when its role as presentation is clear and the rest of the input contains no competing structural payload. Apply this rule before or together with supported syntax repairs. |
-| SAFE-03 | Recover malformed syntax when the complete input admits exactly one lossless interpretation under the supported transformations and supplied constraints. Preserve all evidenced keys, values, nesting, array order, string contents and JSON types. |
+| SAFE-03 | Recover malformed syntax when the complete input admits exactly one lossless interpretation under the supported syntax transformations. Preserve all evidenced keys, values, nesting, array order, string contents and JSON types. |
 | SAFE-04 | Reject competing document spans, duplicate keys after decoding (including escaped spellings and repeated equal values), non-finite numbers, unsupported data edits, empty input and unaccounted structural fragments. Reject incomplete data, including missing keys or values, unclosed structures and placeholders for missing values. |
-| SAFE-05 | Compare all admissible interpretations. Reject when none remain or when different lossless interpretations remain. Use supported grammar or schema constraints when supplied. Their role is to exclude candidates. They never authorize data insertion, coercion, field deletion or selection of one competing document at the cost of another. |
+| SAFE-05 | Compare all admissible interpretations. Reject when none remain or when different lossless interpretations remain. Only on a syntax ambiguity, pass the original payload and advisory schema to grammar repair. Return a value only when the ambiguity is resolved. They never authorize data insertion, coercion, field deletion or selection of one competing document at the cost of another. |
 | SAFE-06 | A parser comparison, invariant, schema match or parse success alone does not supply evidence that an edit preserves all source data. On incomplete candidate enumeration or bounded-search exhaustion, fail closed. Existing public JSON entry points share SAFE behavior when invoked in SAFE mode. |
 
 A **competing structural payload** includes a second JSON value, even where
@@ -51,31 +51,32 @@ score to break ties.
 
 ## Optional schema-aware repair
 
-**Proposed API**, keyword-only on the existing entry points:
+The keyword-only `schema` argument accepts a JSON object such as the result of
+`Model.model_json_schema()`. Use `repair(raw, schema=hint)`,
+`parse_json(raw, schema=hint)` or `repair_json(raw, schema=hint)`. Providing a hint to `repair_json` selects SAFE
+when the policy is omitted.
+A non-null hint requires JSON SAFE. Ordinary calls keep their default policies.
 
-```python
-parse_json(raw, *, policy="safe", schema=None, ...) -> JsonResult
-repair(raw, *, format="json", policy=None, schema=None, ...) -> object
-repair_json(raw, *, policy="tolerant", schema=None, ...) -> object
-```
+1. Decode strictly or perform supported, uniquely determined syntax repairs.
+   Return the entire resulting object even if it violates a schema constraint.
+   Extra fields, original types and missing required fields are the caller's
+   responsibility during subsequent validation.
+2. At a supported ambiguity, consider the original payload before applying
+   either edit. Currently one boundary between adjacent strings in an array
+   has two candidate edits. Inserting a comma keeps two strings. Escaping the
+   two inner quotes keeps one string, including both quotes and the intervening
+   whitespace. Both complete interpretations must pass the usual SAFE syntax repairs and data guards.
+3. Follow inline `properties` and homogeneous `items` to the affected array.
+   Its `minItems` and `maxItems` may distinguish the candidates. Exactly one
+   match yields `JsonResult.strategy == "grammar"`. Multiple boundaries,
+   unsupported combinations, or no unique match yield a refusal.
 
-Existing defaults, return shapes and diagnostic parameters remain. A
-non-None `schema` is allowed only for JSON SAFE, so callers of `repair_json`
-must explicitly opt into SAFE when using it. `schema=None` preserves the
-schema-free v2 behavior. The initial schema format is an in-memory mapping
-in the [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12)
-dialect. Document the supported validation vocabulary before shipping.
-Unsupported dialects or validation features, invalid schemas and references
-that require external resolution fail with `ValueError`. Validation is
-deterministic, local and non-mutating. No network resolution, defaults,
-coercion, pruning or synthesis. A future explicitly supported grammar has
-the same filtering contract and must identify its dialect and version. This
-proposal does not define a grammar parameter.
-
-Validate every admissible candidate, including a clean input. Return only
-when precisely one value survives. Invalid schema options, zero surviving
-candidates or multiple surviving candidates raise `ValueError`. A schema
-cannot override duplicate keys, missing data or competing document spans.
+Hints must be JSON-serializable dictionaries. Their traversal budget is one million
+units counting nodes and string/key characters, including integer digits.
+Other schema keywords are advisory data carried through replay. References
+are never fetched. No defaults, coercion, dropped fields or second-document
+selection are available to grammar repair. A schema-bearing failure stores
+the original text in `input.raw` and the hint in `input.options.schema`. Omitting the hint preserves historical case IDs.
 
 ## Examples
 

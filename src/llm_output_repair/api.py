@@ -23,19 +23,24 @@ def _require_text(raw: str) -> None:
 def repair_json(
     raw: str,
     *,
-    policy: Policy = "tolerant",
+    policy: Policy | None = None,
+    schema: dict[str, Any] | None = None,
     crash_logger: CrashLogger | None = None,
     recorder: CrashRecorder | None = None,
 ) -> Any:
-    """Decode JSON-like output with the historical tolerant default."""
+    """Use SAFE with a schema hint and historical TOLERANT for plain calls."""
     from . import extract_json_new
 
+    if policy is None:
+        policy = "tolerant" if schema is None else "safe"
     if policy not in ("strict", "safe", "tolerant"):
         raise ValueError("Unknown JSON repair policy")
+    if schema is not None and policy != "safe":
+        raise ValueError("schema is supported for JSON SAFE only")
     if policy != "tolerant":
         _require_text(raw)
         return parse_json(
-            raw, policy=policy, expected_type=dict if policy == "safe" else object,
+            raw, policy=policy, schema=schema, expected_type=dict if policy == "safe" else object,
             crash_logger=crash_logger, recorder=recorder,
         ).value
     try:
@@ -78,6 +83,7 @@ def repair(
     *,
     format: Format = "json",
     policy: Policy | None = None,
+    schema: dict[str, Any] | None = None,
     crash_logger: CrashLogger | None = None,
     recorder: CrashRecorder | None = None,
 ) -> Any:
@@ -85,10 +91,12 @@ def repair(
     _require_text(raw)
     if format == "json":
         return repair_json(
-            raw, policy="safe" if policy is None else policy,
+            raw, policy="safe" if policy is None else policy, schema=schema,
             crash_logger=crash_logger, recorder=recorder,
         )
     if format == "yaml":
+        if schema is not None:
+            raise ValueError("schema is supported for JSON SAFE only")
         return repair_yaml(
             raw, policy="tolerant" if policy is None else policy,
             crash_logger=crash_logger, recorder=recorder,

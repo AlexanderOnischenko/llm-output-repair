@@ -127,3 +127,29 @@ def test_fixed_corpus_integrated_with_pytest():
     for path in fixture_paths(corpus, "fixed"):
         case = load_case(path)
         assert matches_expected(case, replay_case(case)), f"Regression: {path.name}"
+
+
+def test_schema_round_trip_and_identity(tmp_path, monkeypatch):
+    raw = '{"x":["one" "two"]}'
+    recorder = CrashRecorder(tmp_path / "private")
+    schemas = [{}, {"properties": {"x": {"minItems": 3}}}]
+    for hint in [None, *schemas, schemas[0]]:
+        with pytest.raises(ValueError):
+            repair(raw, schema=hint, recorder=recorder)
+    dumps = sorted(recorder.directory.glob("*.json"))
+    assert len(dumps) == 3
+    from llm_output_repair import parse_json as native_parse
+    seen = []
+    def observe(text, **options):
+        seen.append((text, options["schema"]))
+        return native_parse(text, **options)
+    monkeypatch.setattr("llm_output_repair.parse_json", observe)
+    for dump in dumps:
+        case = load_case(dump)
+        assert case_digest(case) == dump.stem
+        fixture = promote_dump(dump, corpus=tmp_path / "corpus", bucket="fixed",
+                               expected={"status": "rejected", "exception_type": "ValueError"})
+        assert load_case(fixture)["input"] == case["input"]
+        assert main(["replay", str(fixture)]) == 0
+        assert seen[-1] == (raw, case["input"]["options"].get("schema"))
+    assert main(["verify", "--corpus", str(tmp_path / "corpus"), "--bucket", "fixed"]) == 0

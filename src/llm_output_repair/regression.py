@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
+from ._grammar import check_schema
 from .crash_recorder import SCHEMA_VERSION, _ALLOWED_OPERATIONS
 
 MAX_CASE_BYTES = 16_000_000
@@ -64,8 +65,12 @@ def _validate_input(case: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
         raise ValueError("Case raw/options must be string/object")
     options = data["options"]
     if operation == "parse_json":
-        if set(options) != {"policy", "expected_type"}:
+        if set(options) - {"schema"} != {"policy", "expected_type"}:
             raise ValueError("parse_json needs policy and expected_type")
+        if "schema" in options:
+            if options["policy"] != "safe":
+                raise ValueError("schema is supported for JSON SAFE only")
+            check_schema(options["schema"])
         if options["policy"] not in _ALLOWED_POLICIES:
             raise ValueError("Unknown policy in case")
         if options["expected_type"] not in _ROOT_TYPES:
@@ -178,6 +183,7 @@ def replay_case(case: Mapping[str, Any]) -> Observation:
             value = parse_json(
                 raw,
                 policy=options["policy"],
+                schema=options.get("schema"),
                 expected_type=_ROOT_TYPES[options["expected_type"]],
             ).value
         elif operation == "repair_json":

@@ -123,8 +123,8 @@ future independent review rather than a frozen promotion decision.
   ambiguous payload, dropped data or synthesized value that becomes accepted.
 - Verify the native installed-package entry points and relevant Fetchgraph
   integration offline. For schema-aware work add zero, one, and multiple
-  survivors, validate clean objects, and prove that missing data, remote
-  references and competing document spans still fail. Preserve exact outcome
+  survivors, preserve schema-mismatching clean and uniquely repaired objects, and prove
+  that missing values and competing spans still fail and references are never fetched. Preserve exact outcome
   provenance across replay. Full cohort counts and fingerprints must agree.
 - Keep `ORACLE_REQUIRED` outside the success denominator and expose it in the
   report. Closure needs independently reproducible evidence of all claimed

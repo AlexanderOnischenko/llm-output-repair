@@ -78,14 +78,9 @@ def exact_items(count):
     }
 
 
-schema_pending = pytest.mark.xfail(
-    strict=True, raises=TypeError, reason="SAFE v2 schema API is pending"
-)
-
-
-@schema_pending
 def test_safe_v2_schema_can_resolve_two_supported_interpretations():
     raw = '{"x":["one" "two"]}'
+    assert repair_json(raw, schema=exact_items(2)) == {"x": ["one", "two"]}
     assert parse_json(raw, policy="safe", schema=exact_items(2)).value == {"x": ["one", "two"]}
     assert parse_json(raw, policy="safe", schema=exact_items(1)).value == {"x": ['one" "two']}
 
@@ -95,15 +90,50 @@ def test_safe_v2_schema_can_resolve_two_supported_interpretations():
     [
         pytest.param('{"x":["one" "two"]}', {"type": "object"}, id="two-valid-candidates"),
         pytest.param('{"x":["one" "two"]}', exact_items(3), id="zero-valid-candidates"),
-        pytest.param('{"x":["one"]}', exact_items(2), id="valid-json-still-checked"),
         pytest.param('{"x":}', {"properties": {"x": {"default": "one"}}, "required": ["x"]}, id="no-default"),
-        pytest.param('{"x":"1"}', {"properties": {"x": {"type": "integer"}}}, id="no-coercion"),
         pytest.param('{"x":1,"x":1}', {"type": "object"}, id="no-duplicate-override"),
         pytest.param('{"x":1} {"y":2}', {"required": ["x"]}, id="no-selection-between-documents"),
-        pytest.param('{"x":1}', {"$ref": "https://example.invalid/schema"}, id="no-remote-ref"),
     ],
 )
-@schema_pending
 def test_safe_v2_schema_cannot_override_data_guards(raw, schema):
     with pytest.raises(ValueError):
         parse_json(raw, policy="safe", schema=schema)
+
+@pytest.mark.parametrize("entrypoint", [repair, repair_json])
+@pytest.mark.parametrize("comma", ["", ","])
+def test_schema_is_advisory_after_strict_or_unique_repair(entrypoint, comma):
+    hint = {"properties": {"x": {"type": "integer"}}, "required": ["absent"],
+            "additionalProperties": False, "$ref": "https://example.invalid/schema"}
+    assert entrypoint('{"x":"1","extra":42' + comma + '}', policy="safe", schema=hint) == {
+        "x": "1", "extra": 42
+    }
+
+
+def test_local_hint_only_at_changed_array():
+    raw = 'Result:\n{"extra":42,"rows":[{"x":["one" "two"]}]}'
+    hint = {"properties": {"rows": {"items": exact_items(1)}}}
+    result = parse_json(raw, schema=hint)
+    assert result.strategy == "grammar"
+    assert result.value == {"extra": 42, "rows": [{"x": ['one" "two']}]}
+
+
+@pytest.mark.parametrize("raw", ['{"x":["a" "b" "c"]}', '{"x":["a" "b"],"x":0}'])
+def test_grammar_cannot_hide_other_ambiguities_or_duplicates(raw):
+    with pytest.raises(ValueError):
+        repair(raw, schema=exact_items(2))
+
+
+def test_grammar_composes_with_separate_unique_edits_and_preserves_escapes():
+    raw = r'{"extra":[1,,2],"x":["a\tb"   "c\\d"],}'
+    assert repair(raw, schema=exact_items(1)) == {"extra": [1, 2], "x": ['a\tb"   "c\\d']}
+    assert repair(raw, schema=exact_items(2)) == {"extra": [1, 2], "x": ["a\tb", "c\\d"]}
+
+
+def test_schema_options_require_replayable_safe_json():
+    for hint in ([], {1: True}, {"bad": float("inf")}, {"bad": (1, 2)}):
+        with pytest.raises(ValueError):
+            repair("{}", schema=hint)
+    with pytest.raises(ValueError):
+        repair("{}", format="yaml", schema={})
+    with pytest.raises(ValueError):
+        repair_json("{}", policy="tolerant", schema={})
