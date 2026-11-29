@@ -3,11 +3,12 @@ requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "outputmend"
+name = "structured-output-repair"
 dynamic = ["version"]
 description = "Deterministic extraction and heuristic repair of structured LLM output"
 readme = "README.md"
-license-files = ["NOTICE"]
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 keywords = ["llm", "json", "yaml", "repair", "parser"]
 classifiers = [

@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/outputmend/
+      url: https://pypi.org/project/structured-output-repair/
     permissions:
       id-token: write
     steps:
@@ -43,7 +43,7 @@ jobs:
           scratch=$(mktemp -d)
           cd "$scratch"
           python -m venv venv
-          venv/bin/python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple "outputmend==${RELEASE_TAG#v}"
+          venv/bin/python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple "structured-output-repair==${RELEASE_TAG#v}"
           venv/bin/python -m pip check
           mkdir empty
           cd empty

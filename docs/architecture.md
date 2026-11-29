@@ -51,7 +51,7 @@ for otherwise admissible values. Application validation remains caller-owned.
 
 ## Distribution compatibility
 
-The PyPI beta distribution is `outputmend`. The import namespace
+The PyPI beta distribution is `structured-output-repair`. The import namespace
 `llm_output_repair` and the diagnostic CLI `llm-repair` remain stable.
 Install the renamed distribution in a fresh environment and update any
 dependency declaration that names the old Git distribution. The main parsing

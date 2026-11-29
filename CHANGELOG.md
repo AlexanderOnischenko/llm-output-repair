@@ -2,8 +2,9 @@
 
 ## 0.3.0b1 (planned)
 
-- Prepare the first PyPI beta as `outputmend`. The import `llm_output_repair`, the
-  `llm-repair` CLI and repair policy defaults stay the same.
+- License the standalone library under MIT and include its provenance notice.
+- Prepare the first PyPI beta as `structured-output-repair`. The import
+  `llm_output_repair`, the `llm-repair` CLI and repair policy defaults stay the same.
 - Apply the existing 1,000,000-character JSON input limit to the legacy JSON
   extractor and to public YAML parsing. Stop a repeated TOLERANT JSON candidate
   search when its work budget is exhausted. These cases raise `ValueError`.

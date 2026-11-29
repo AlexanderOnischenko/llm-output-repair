@@ -7,7 +7,8 @@ import tarfile
 from zipfile import ZipFile
 
 
-NAME = "outputmend"
+NAME = "structured-output-repair"
+ARCHIVE_NAME = NAME.replace("-", "_")
 PACKAGE = "llm_output_repair"
 
 
@@ -37,7 +38,7 @@ def check_wheel(path):
 
 
 def check_sdist(path, version, modules, licenses):
-    prefix = f"{NAME}-{version}"
+    prefix = f"{ARCHIVE_NAME}-{version}"
     expected = {f"src/{name}": blob for name, blob in modules.items()} | licenses
     required = {"pyproject.toml", "README.md", "CHANGELOG.md", "examples/quickstart.py"}
     top = required | set(expected) | {"MANIFEST.in", "PKG-INFO", "setup.cfg"}
@@ -55,7 +56,7 @@ def check_sdist(path, version, modules, licenses):
             name = member.name.removeprefix(prefix + "/")
             relative = PurePosixPath(name)
             is_test = relative.parts == ("tests", relative.name) and relative.name.startswith("test_")
-            is_metadata = name.startswith(f"src/{NAME}.egg-info/") and relative.name in generated
+            is_metadata = name.startswith(f"src/{ARCHIVE_NAME}.egg-info/") and relative.name in generated
             if name not in top and not (is_test and relative.suffix == ".py") and not is_metadata:
                 raise ValueError(f"Unexpected source archive file: {name}")
             if name in files:
@@ -82,13 +83,14 @@ def main():
     for key in ("Name", "Version", "Requires-Python", "License-Expression"):
         if headers[key] != source[key]:
             raise ValueError(f"Distribution metadata differs for {key}")
-    if headers["Name"] != NAME or "NOTICE" not in licenses:
-        raise ValueError("Distribution identity or provenance notice is missing")
-    if args.release_tag:
-        if args.release_tag != f"v{version}":
-            raise ValueError("Release tag does not match distribution version")
-        if not headers["License-Expression"] or not licenses.get("LICENSE", b"").strip():
-            raise ValueError("Publication requires approved license metadata and a LICENSE file")
+    if headers["Name"] != NAME:
+        raise ValueError("Unexpected distribution name")
+    if headers["License-Expression"] != "MIT" or any(
+        not licenses.get(name, b"").strip() for name in ("LICENSE", "NOTICE")
+    ):
+        raise ValueError("The distribution must include MIT metadata, LICENSE and NOTICE")
+    if args.release_tag and args.release_tag != f"v{version}":
+        raise ValueError("Release tag does not match distribution version")
     print(f"{NAME} {version}: wheel and source archive checked")
 
 

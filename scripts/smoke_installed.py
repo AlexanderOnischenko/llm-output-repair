@@ -12,7 +12,7 @@ def main():
     import llm_output_repair as repair_pkg
     from pydantic import BaseModel
 
-    distribution = metadata.distribution("outputmend")
+    distribution = metadata.distribution("structured-output-repair")
     package_path = Path(repair_pkg.__file__).resolve()
     assert package_path.is_relative_to(Path(sys.prefix).resolve()), package_path
     assert repair_pkg.__version__ == distribution.version

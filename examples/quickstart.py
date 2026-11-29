@@ -1,4 +1,4 @@
-"""Run in an environment where the Outputmend distribution is installed."""
+"""Run in an environment where the Structured Output Repair distribution is installed."""
 
 from llm_output_repair import parse_json, repair, repair_json
 
