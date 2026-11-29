@@ -3,12 +3,12 @@ import json
 import logging
 import math
 import re
+from ._limits import MAX_INPUT_CHARS as MAX_REPAIR_CHARS, check_input_size
 from .crash_logger import CrashLogger, capture_failure
 from .crash_recorder import CrashRecorder, _capture_failure
 from .extract_json import extract_json_new, quote_unquoted_keys, escape_control_chars_inside_strings, remove_unmatched_brackets
 
 log = logging.getLogger(__name__)
-MAX_REPAIR_CHARS = 1_000_000
 
 def _unique(pairs):
     result = {}
@@ -465,8 +465,9 @@ def _parse_json_impl(raw: str, *, policy: str = "safe", expected_type: type = di
     """
     if policy not in ("strict", "safe", "tolerant"):
         raise ValueError("Unknown JSON repair policy")
-    if not isinstance(raw,str) or len(raw)>MAX_REPAIR_CHARS:
-        raise ValueError("Invalid or oversized JSON input")
+    if not isinstance(raw, str):
+        raise ValueError("Invalid JSON input")
+    check_input_size(raw, "JSON")
     if policy=="safe" and expected_type is not dict:
         raise ValueError("SAFE currently supports object documents only")
     try:

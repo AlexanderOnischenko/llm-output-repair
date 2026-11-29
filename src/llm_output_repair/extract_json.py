@@ -7,6 +7,11 @@ import codecs
 from textwrap import dedent
 from typing import Any, Optional, List, Tuple, cast
 
+from ._limits import MAX_INPUT_CHARS, check_input_size
+
+# Each probe passes a suffix to a scanner that can traverse it end to end.
+_MAX_CANDIDATE_SEARCH_CHARS = 8 * MAX_INPUT_CHARS
+
 def _decode_transport_escapes(text: str) -> str:
     """Preserve existing Unicode codepoints while decoding one escape layer.
 
@@ -1088,14 +1093,17 @@ def _is_plausible_json_block(block: str) -> bool:
 def _seek_plausible_json_block(text: str) -> tuple[Optional[str], int, Optional[str]]:
     fallback = None
     n = len(text)
+    remaining = _MAX_CANDIDATE_SEARCH_CHARS
     idx = 0
     while idx < n:
         ch = text[idx]
         if ch not in '{[':
             idx += 1
             continue
-        candidate_text = text[idx:]
-        block = extract_bracketed_json(candidate_text)
+        remaining -= n - idx
+        if remaining < 0:
+            raise ValueError("JSON repair candidate search limit exceeded")
+        block = extract_bracketed_json(text[idx:])
         if not block:
             idx += 1
             continue
@@ -1126,6 +1134,7 @@ def extract_json_new(raw: str) -> str:
     Достаёт JSON из текста/фенсов, аккуратно снимает «слои», чинит только
     внестроковые артефакты и возвращает pretty JSON (ensure_ascii=False).
     """
+    check_input_size(raw, "JSON")
     content = dedent(raw).strip()
     content = remove_think_sections(content)
 

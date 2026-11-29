@@ -13,6 +13,9 @@ try:
 except ImportError:  # Optional: only needed to serialize Pydantic models in dump_yaml.
     BaseModel = None
 import logging
+
+from ._limits import check_input_size
+
 logger = logging.getLogger(__name__)
 
 # === Module-level compiled regex patterns ===
@@ -569,6 +572,7 @@ def dump_yaml(data: Any) -> str:
     )
 
 def extract_yaml_new(raw: str) -> Any:
+    check_input_size(raw, "YAML")
     # code-block extraction
     match = re.search(r'```yaml(.*?)```', raw, flags=re.DOTALL | re.IGNORECASE)
     if match:

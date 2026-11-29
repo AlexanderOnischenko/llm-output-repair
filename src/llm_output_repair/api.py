@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 import yaml
 
+from ._limits import check_input_size
 from .crash_logger import CrashLogger, capture_failure
 from .crash_recorder import CrashRecorder, _capture_failure
 from .controlled_json import parse_json
@@ -60,6 +61,7 @@ def repair_yaml(
     try:
         if policy == "strict":
             _require_text(raw)
+            check_input_size(raw, "YAML")
             return yaml.safe_load(raw)
         return extract_yaml_new(raw)
     except Exception as error:

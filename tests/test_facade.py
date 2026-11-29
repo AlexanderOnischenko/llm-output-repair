@@ -7,6 +7,7 @@ import yaml
 from llm_output_repair import (
     JsonResult,
     extract_json_new,
+    extract_yaml_new,
     parse_json,
     repair,
     repair_json,
@@ -73,3 +74,24 @@ def test_diagnostic_api_remains_accessible():
     assert details.value == {"a": 1}
     assert details.repaired is True
     assert details.strategy == "safe"
+
+
+@pytest.mark.parametrize(
+    ("parse", "format_name"),
+    [
+        (repair, "JSON"),
+        (repair_json, "JSON"),
+        (extract_json_new, "JSON"),
+        (lambda raw: repair_yaml(raw, policy="strict"), "YAML"),
+        (repair_yaml, "YAML"),
+        (extract_yaml_new, "YAML"),
+    ],
+)
+def test_public_parsers_reject_oversized_input(parse, format_name):
+    with pytest.raises(ValueError, match=rf"{format_name} input exceeds 1,000,000 characters"):
+        parse("x" * 1_000_001)
+
+
+def test_tolerant_json_fails_when_repeated_candidate_search_is_exhausted():
+    with pytest.raises(ValueError, match="JSON repair candidate search limit exceeded"):
+        repair_json("{" * 12_000)
