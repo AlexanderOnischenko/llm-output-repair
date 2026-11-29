@@ -51,8 +51,9 @@ With a schema hint, `repair_json(raw, schema=hint)` defaults to SAFE.
 SAFE can handle supported headings, fences and prose around one object. It
 also handles supported combinations of missing and redundant separators where
 keys and values are already present. It may reject malformed text that an
-application could interpret using more context. Even two identical JSON
-documents in one response are rejected. Starting with the development version `0.3.0b2.dev0`, JSON SAFE accepts
+application could interpret using more context. In the development version, a strict object may be repeated verbatim after a
+prose heading in a labeled JSON code fence. Bare repetitions and differences
+inside the fenced copy cause a refusal. Starting with the development version `0.3.0b2.dev0`, JSON SAFE accepts
 an optional JSON Schema hint, for example
 `repair(raw, schema=Plan.model_json_schema())`. Valid objects and unique syntax
 repairs retain every field, including undeclared properties. For adjacent

@@ -1,4 +1,4 @@
-# JSON SAFE product contract v2.1
+# JSON SAFE product contract v2.2
 
 **Target behavior.** Package v0.2.0 is the implementation baseline. Tests mark
 requirements that still need implementation. This contract version is
@@ -15,9 +15,18 @@ independent of the package version.
 | SAFE-05 | Compare all admissible interpretations. Reject when none remain or when different lossless interpretations remain. Only on a syntax ambiguity, pass the original payload and advisory schema to grammar repair. Return a value only when the ambiguity is resolved. They never authorize data insertion, coercion, field deletion or selection of one competing document at the cost of another. |
 | SAFE-06 | A parser comparison, invariant, schema match or parse success alone does not supply evidence that an edit preserves all source data. On incomplete candidate enumeration or bounded-search exhaustion, fail closed. Existing public JSON entry points share SAFE behavior when invoked in SAFE mode. |
 
-A **competing structural payload** includes a second JSON value, even where
-it decodes identically or is a scalar or array that SAFE could not return as
-the root. It also includes a fragment indicating another value was started,
+An explicitly labeled, verbatim fenced copy of the leading strict object is
+presentation under SAFE-02. The envelope consists of the object, a prose
+heading ending in a colon, a JSON opening fence, the exact same object text,
+and a closing fence. The heading and both fences occupy separate lines. The
+heading contains words separated by spaces or tabs and must pass the scalar
+fragment guard. The opening fence uses three backticks and the language
+`json` (case-insensitive). Only JSON whitespace may surround these parts.
+Equality covers everything from the opening brace to the matching closing
+brace, including whitespace, field order, string escapes and number spelling.
+
+A **competing structural payload** includes every other second JSON value,
+even if it decodes identically or is a scalar or array. It also includes a fragment indicating another value was started,
 such as an object with its opening key and colon. Whitespace, a text heading,
 ordinary explanatory prose, and an unambiguous fence can serve as presentation.
 Interpret quotes and escape sequences before recognizing structure. Punctuation
@@ -87,7 +96,7 @@ the original text in `input.raw` and the hint in `input.options.schema`. Omittin
 | `{"x":[1,,2],,"y":false}` | Accept `{"x":[1,2],"y":false}`. |
 | `{"x":["one" "two"]}` without constraints | Reject. Separator insertion gives two strings, while escaping the internal quotes gives one string containing both. |
 | Same input with an exact array length of two or one | Select the corresponding lossless interpretation, provided both are supported and all other constraints pass. |
-| `{"x":1} [2]` or two identical objects | Reject competing payloads. |
+| `{"x":1} [2]` or two bare identical objects | Reject competing payloads. |
 | `{"x":1,"x":1}`, `{"x":}`, `{"x":[1,...,2]}`, `{"x":1e400}`, or empty input | Reject even if a schema would accept a value obtained by dropping or inventing data. |
 
 This contract concerns JSON SAFE. It leaves STRICT, legacy TOLERANT and YAML

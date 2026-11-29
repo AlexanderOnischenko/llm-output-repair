@@ -143,3 +143,40 @@ def test_homogeneous_items_hint_does_not_override_positional_tuple():
     hint = {"properties": {"rows": {"prefixItems": [{}], "items": exact_items(2)}}}
     with pytest.raises(ValueError):
         repair('{"rows":[{"x":["a" "b"]}]}', schema=hint)
+
+
+def test_safe_accepts_verbatim_labeled_copy():
+    source = '{"поле": [1.0, {"text": "\\u0041```"}]}'
+    raw = f' \r\n{source}\r\n\r\n  Повтор объекта:\r\n  ```JSON\r\n{source}\r\n```\t'
+    result = parse_json(raw)
+    assert result.value == {"поле": [1.0, {"text": "A```"}]}
+    assert type(result.value["поле"][0]) is float
+    assert result.repaired and result.strategy == "safe"
+    with pytest.raises(ValueError):
+        parse_json(raw, policy="strict")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"k":1}\nCopy:\n```json\n{"k":2}\n```',
+        '{"k":1}\nCopy:\n```json\n{"k":1.0}\n```',
+        '{"k":1}\nCopy:\n```json\n{"k": 1}\n```',
+        '{"k":1}\nCopy:\n```json\n{"k":\n```',
+        '{}\n```json\n{}\n```',
+        '{}\nCopy:\n```\n{}\n```',
+        '{} Copy:\n```json\n{}\n```',
+        '{}\nCopy:\n```json\n{}```',
+        '{}\nCopy:\n```json\n{}\n```\nnull',
+        '{}\nCopy:\n```json\n{}\n{}\n```',
+        '{}\ntrue:\n```json\n{}\n```',
+        '{}\nCopy 2:\n```json\n{}\n```',
+        '{}\nCopy:\n```json\n{}\n```\u00a0',
+        '{"k":1,"k":2}\nCopy:\n```json\n{"k":1,"k":2}\n```',
+        '{"k":1e400}\nCopy:\n```json\n{"k":1e400}\n```',
+        '{"k":1,}\nCopy:\n```json\n{"k":1,}\n```',
+    ],
+)
+def test_safe_rejects_unproven_fenced_copy(raw):
+    with pytest.raises(ValueError):
+        parse_json(raw, schema={"type": "object"})

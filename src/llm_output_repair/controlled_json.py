@@ -223,6 +223,25 @@ def _check_presentation(text):
         raise ValueError("Ambiguous extra JSON data")
 
 
+_COPY_FENCE_START = re.compile(
+    rf"[ \t]*\r?\n[ \t\r\n]*(?P<heading>{_PROSE_WORD}(?:[ \t]+{_PROSE_WORD})*:)"
+    r"[ \t]*\r?\n[ \t]*```(?ai:json)[ \t]*\r?\n[ \t\r\n]*"
+)
+_COPY_FENCE_END = re.compile(r"[ \t]*\r?\n[ \t\r\n]*```")
+
+
+def _has_exact_fenced_copy(text, end):
+    """The leading object has already passed strict finite, unique-key decoding."""
+    opening = _COPY_FENCE_START.match(text, end)
+    if opening is None or _PRESENTATION_SCALAR.search(opening["heading"]):
+        return False
+    copy_start = opening.end()
+    return (
+        text.startswith(text[:end], copy_start)
+        and _COPY_FENCE_END.fullmatch(text, copy_start + end) is not None
+    )
+
+
 def _safe_payload(raw):
     """Account for both sides of one complete, quote-aware object span."""
     text = raw.strip()
@@ -239,6 +258,9 @@ def _safe_payload(raw):
         _, end = _decode_prefix(text, start)
     except (json.JSONDecodeError, RecursionError):
         end = start + _object_end(text[start:])
+    else:
+        if start == 0 and _has_exact_fenced_copy(text, end) and raw.strip(" \t\r\n") == text:
+            return text[:end]
     tail = text[end:]
     closing = _CLOSING_FENCE.match(tail)
     surplus = closing.group("surplus") if closing else tail

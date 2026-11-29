@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- SAFE recognizes a strict object followed by a labeled JSON fence containing
+  its verbatim copy. Bare repetitions and differing or partial copies still
+  produce a refusal.
+
 - Accept a JSON Schema hint in JSON SAFE. Preserve valid objects and unique
   syntax repairs regardless of their shape. Record hints for offline replay
   and use array length hints to resolve one adjacent-string ambiguity.
