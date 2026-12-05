@@ -69,6 +69,59 @@ def test_json_array_closer_repair_is_tolerant_only(policy):
         repair('{"items":[1}', policy=policy)
 
 
+def test_extract_json_recovers_complete_object_with_one_backtick_string_closer():
+    source = (
+        '{"items": [\n'
+        '  "one\x60,\n'
+        '  "keep \x60 inside this string",\n'
+        '  {"nested": true}\n'
+        '], "last": 2}'
+    )
+    assert json.loads(extract_json_new(source)) == {
+        "items": ["one", "keep \x60 inside this string", {"nested": True}],
+        "last": 2,
+    }
+
+
+def test_extract_json_backtick_repair_preserves_rejection_of_truncated_object():
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_new('{"items": [\n  "one\x60,\n  "next"\n')
+
+
+@pytest.mark.parametrize("suffix", ["", "\n}"])
+def test_extract_json_recovers_complete_object_with_hash_comments_after_strings(suffix):
+    source = (
+        '{"items": [\n'
+        '  "keep # literal",  # comment with a dangling quote ",\n'
+        '  "two"  # final item\n'
+        '], "other": 3}' + suffix
+    )
+    assert json.loads(extract_json_new(source)) == {
+        "items": ["keep # literal", "two"],
+        "other": 3,
+    }
+
+
+def test_extract_json_hash_comments_do_not_complete_truncated_object():
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_new('{"items": [\n  "one", # note\n  "two"\n')
+
+def test_tolerant_json_backtick_repair_allows_different_indents_inside_a_fence():
+    source = '```json\n{"items": [\n  "one` ,\n    "two"\n]}\n```'
+    assert repair_json(source) == {"items": ["one", "two"]}
+
+
+def test_tolerant_json_hash_comments_preserve_multiline_strings_and_other_values():
+    source = (
+        '{"items": [\n  "line one\n  # literal",\n'
+        '  2, # remove this comment with "quote"\n'
+        '  false # remove this too\n], "tag": "# also literal"}'
+    )
+    assert repair_json(source) == {
+        "items": ["line one\n  # literal", 2, False], "tag": "# also literal",
+    }
+
+
 # ─────────────────────────────────────────────────────────────
 # 0) САНИТИ-КЕЙСЫ: «чистый» JSON без мусора
 # ─────────────────────────────────────────────────────────────

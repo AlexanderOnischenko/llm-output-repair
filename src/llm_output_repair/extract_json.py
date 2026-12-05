@@ -1131,37 +1131,89 @@ def remove_escaped_quotes_in_keys(text: str) -> str:
 # ------------------------------------------------------------
 
 _JSON_MEMBER_BEFORE_COLON = re.compile(r',[ \t\r\n]*"(?:[^"\\]|\\.)*"[ \t\r\n]*\Z')
+_BACKTICK_AT_STRING_END = re.compile(
+    r'^[ \t]*"(?:[^"\\\x00-\x1f]|\\.)*'
+    r'(?P<closer>\x60)(?=[ \t]*(?:,[ \t]*\r?\n[ \t]*"|(?:\r?\n[ \t]*)?\]))',
+    re.MULTILINE,
+)
+_HASH_COMMENT_OR_STRING = re.compile(r'"(?:[^"\\]|\\[\s\S])*"|(?P<unclosed>")|(?P<comment>#[^\r\n]*)')
 
 
-def _repair_missing_array_closer(document: str) -> dict | list | None:
-    """Insert one bracket where an object boundary interrupts a complete array item."""
+def _missing_array_closer(document: str, error: json.JSONDecodeError) -> str | None:
+    if error.msg != "Expecting ',' delimiter":
+        return None
+    boundary = document[error.pos:error.pos + 1]
+    if boundary == "}":
+        offset = error.pos
+    elif boundary == ":":
+        member = _JSON_MEMBER_BEFORE_COLON.search(document, 0, error.pos)
+        if member is None:
+            return None
+        offset = member.start()
+    else:
+        return None
+    return document[:offset] + "]" + document[offset:]
+
+
+def _replace_backtick_closer(document: str) -> str | None:
+    matches = _BACKTICK_AT_STRING_END.finditer(document)
+    first = next(matches, None)
+    if first is None or next(matches, None) is not None:
+        return None
+    offset = first.start("closer")
+    return document[:offset] + '"' + document[offset + 1:]
+
+
+def _strip_hash_comments(document: str) -> str | None:
+    parts = []
+    offset = 0
+    for token in _HASH_COMMENT_OR_STRING.finditer(document):
+        if token.lastgroup == "unclosed":
+            return None
+        if token.lastgroup == "comment":
+            parts.append(document[offset:token.start()])
+            offset = token.end()
+    if not parts:
+        return None
+    parts.append(document[offset:])
+    return "".join(parts)
+
+
+def _repair_json_syntax(document: str) -> dict | list | None:
+    """Try local edits on the intact payload and decode the entire candidate."""
     if not document.startswith(("{", "[")) or not document.endswith(("}", "]")):
         return None
     decoder = checked_decoder(strict=False)
     try:
         decoder.decode(document)
     except json.JSONDecodeError as error:
-        if error.msg != "Expecting ',' delimiter":
-            return None
-        boundary = document[error.pos:error.pos + 1]
-        if boundary == "}":
-            offset = error.pos
-        elif boundary == ":":
-            member = _JSON_MEMBER_BEFORE_COLON.search(document, 0, error.pos)
-            if member is None:
-                return None
-            offset = member.start()
-        else:
-            return None
+        candidate = _missing_array_closer(document, error)
     except (ValueError, RecursionError):
         return None
     else:
         return None
 
+    if candidate is None and "`" in document:
+        candidate = _replace_backtick_closer(document)
+    if candidate is not None:
+        try:
+            return decoder.decode(candidate)
+        except (ValueError, RecursionError):
+            pass
+
+    if "#" not in document:
+        return None
+    candidate = _strip_hash_comments(document)
+    if candidate is None:
+        return None
     try:
-        return decoder.decode(document[:offset] + "]" + document[offset:])
+        value, end = decoder.raw_decode(candidate)
     except (ValueError, RecursionError):
         return None
+    # Permit the existing redundant-brace repair only after a complete root.
+    if candidate[end:].strip(" \r\n\t") in ("", "}"):
+        return value
+    return None
 
 
 def extract_json_new(raw: str) -> str:
@@ -1175,7 +1227,7 @@ def extract_json_new(raw: str) -> str:
     source = raw.strip()
     if not source.startswith(("{", "[")):
         source = _extract_fenced_json(source) or _extract_any_fence(source) or source
-    restored = _repair_missing_array_closer(source)
+    restored = _repair_json_syntax(source)
     if restored is not None:
         return json.dumps(restored, indent=2, ensure_ascii=False)
 
