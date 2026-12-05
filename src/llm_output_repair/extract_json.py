@@ -1137,6 +1137,7 @@ _BACKTICK_AT_STRING_END = re.compile(
     re.MULTILINE,
 )
 _HASH_COMMENT_OR_STRING = re.compile(r'"(?:[^"\\]|\\[\s\S])*"|(?P<unclosed>")|(?P<comment>#[^\r\n]*)')
+_YAML_STRING_ITEM_MARKER = re.compile(r'-[ \t]+(?=")')
 
 
 def _missing_array_closer(document: str, error: json.JSONDecodeError) -> str | None:
@@ -1164,6 +1165,21 @@ def _replace_backtick_closer(document: str) -> str | None:
     return document[:offset] + '"' + document[offset + 1:]
 
 
+def _remove_yaml_string_item_marker(document: str, error: json.JSONDecodeError) -> str | None:
+    if error.msg != "Expecting value":
+        return None
+    marker = _YAML_STRING_ITEM_MARKER.match(document, error.pos)
+    if marker is None:
+        return None
+    line_start = document.rfind("\n", 0, marker.start()) + 1
+    if (
+        document[line_start:marker.start()].strip(" \t")
+        or not document[:line_start].rstrip(" \r\n\t").endswith(("[", ","))
+    ):
+        return None
+    return document[:marker.start()] + document[marker.end():]
+
+
 def _strip_hash_comments(document: str) -> str | None:
     parts = []
     offset = 0
@@ -1187,7 +1203,9 @@ def _repair_json_syntax(document: str) -> dict | list | None:
     try:
         decoder.decode(document)
     except json.JSONDecodeError as error:
-        candidate = _missing_array_closer(document, error)
+        candidate = _missing_array_closer(document, error) or _remove_yaml_string_item_marker(
+            document, error
+        )
     except (ValueError, RecursionError):
         return None
     else:

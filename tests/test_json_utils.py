@@ -106,6 +106,23 @@ def test_extract_json_hash_comments_do_not_complete_truncated_object():
     with pytest.raises(json.JSONDecodeError):
         extract_json_new('{"items": [\n  "one", # note\n  "two"\n')
 
+
+def test_extract_json_removes_a_yaml_marker_before_a_quoted_array_item():
+    source = '{"items": [\n  "- literal",\n  - "next",\n  -2\n], "other": true}'
+    assert json.loads(extract_json_new(source)) == {
+        "items": ["- literal", "next", -2],
+        "other": True,
+    }
+
+
+@pytest.mark.parametrize("source", [
+    '{"items": [\n  "one",\n  - "two"\n',
+    '{"item":\n  - "one"\n}',
+])
+def test_extract_json_does_not_treat_a_yaml_marker_as_an_object_value(source):
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_new(source)
+
 def test_tolerant_json_backtick_repair_allows_different_indents_inside_a_fence():
     source = '```json\n{"items": [\n  "one` ,\n    "two"\n]}\n```'
     assert repair_json(source) == {"items": ["one", "two"]}
