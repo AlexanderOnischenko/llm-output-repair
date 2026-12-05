@@ -125,39 +125,42 @@ def extract_bracketed_json(text: str) -> Optional[str]:
 # think-теги: удаляем вне fences
 # ------------------------------------------------------------
 
-_THINK_OPEN_CLOSE_RE = re.compile(r'<think\b[^>]*>.*?</think\s*>',
-                                  re.IGNORECASE | re.DOTALL)
-_THINK_CLOSE_ONLY_RE = re.compile(r'</think\s*>', re.IGNORECASE)
-_FENCE_RE            = re.compile(r'(^|\n)```(?:\w+)?\n.*?\n```', re.DOTALL)
+_JSON_STRING_TOKEN = r'"(?:[^"\\]|\\[\s\S])*"'
+_THINK_TOKENS = re.compile(
+    r"```.*?```|" + _JSON_STRING_TOKEN
+    + r"|(?P<opening><think\b[^<>]*>)|(?P<closing></think\s*>)",
+    re.DOTALL | re.IGNORECASE,
+)
 
-def _find_ranges(regex: re.Pattern, text: str) -> List[Tuple[int,int]]:
-    return [(m.start(), m.end()) for m in regex.finditer(text)]
-
-def _masked_ranges(text: str, ranges: List[Tuple[int,int]]) -> List[bool]:
-    mask = [False] * len(text)
-    for a, b in ranges:
-        for i in range(max(0,a), min(len(text), b)):
-            mask[i] = True
-    return mask
 
 def remove_think_sections(text: str) -> str:
-    def _remove_all(pattern: re.Pattern, s: str) -> str:
-        fence_ranges = _find_ranges(_FENCE_RE, s)
-        masked = _masked_ranges(s, fence_ranges)
-        out: list[str] = []
-        last = 0
-        for m in pattern.finditer(s):
-            a, b = m.start(), m.end()
-            if any(masked[a:b]):
-                continue
-            out.append(s[last:a])
-            last = b
-        out.append(s[last:])
-        return ''.join(out)
+    """Remove external thought blocks, leaving quoted and fenced data intact."""
+    if "<" not in text:
+        return text
 
-    text = _remove_all(_THINK_OPEN_CLOSE_RE, text)
-    text = _remove_all(_THINK_CLOSE_ONLY_RE, text)
-    return text
+    parts = []
+    offset = 0
+    depth = 0
+    start = 0
+    for token in _THINK_TOKENS.finditer(text):
+        if token.lastgroup == "opening":
+            if depth == 0:
+                start = token.start()
+            depth += 1
+        elif token.lastgroup == "closing":
+            if depth == 0:
+                start = token.start()
+            else:
+                depth -= 1
+            if depth == 0:
+                parts.append(text[offset:start])
+                offset = token.end()
+
+    if not parts:
+        return text
+    parts.append(text[offset:])
+    return "".join(parts)
+
 
 # ------------------------------------------------------------
 # «Мягкие» правки (вне строк)
@@ -1136,7 +1139,6 @@ _BACKTICK_AT_STRING_END = re.compile(
     r'(?P<closer>\x60)(?=[ \t]*(?:,[ \t]*\r?\n[ \t]*"|(?:\r?\n[ \t]*)?\]))',
     re.MULTILINE,
 )
-_JSON_STRING_TOKEN = r'"(?:[^"\\]|\\[\s\S])*"'
 _HASH_COMMENT_OR_STRING = re.compile(_JSON_STRING_TOKEN + r'|(?P<unclosed>")|(?P<comment>#[^\r\n]*)')
 _YAML_ITEM_TOKENS = re.compile(
     _JSON_STRING_TOKEN + r'|(?P<unclosed>")|(?P<delimiter>[\[\]{},])|(?P<marker>-[ \t]+(?="))'
@@ -1305,9 +1307,10 @@ def extract_json_new(raw: str) -> str:
     внестроковые артефакты и возвращает pretty JSON (ensure_ascii=False).
     """
     check_input_size(raw, "JSON")
-    # Use the intact payload before heuristics that may reinterpret string contents
+    content = remove_think_sections(raw)
+    # Use the intact answer before heuristics that may reinterpret strings
     # or select a smaller balanced fragment from a malformed document.
-    source = raw.strip()
+    source = content.strip()
     clipped = _extract_clipped_fenced_json(source)
     if clipped is not None:
         restored = _decode_clipped_fenced_json(clipped)
@@ -1318,8 +1321,7 @@ def extract_json_new(raw: str) -> str:
     if restored is not None:
         return json.dumps(restored, indent=2, ensure_ascii=False)
 
-    content = dedent(raw).strip()
-    content = remove_think_sections(content)
+    content = dedent(content).strip()
 
     # Берём fenced-JSON если он есть, иначе — весь текст (без прежнего раннего "выреза блока")
     seed = _extract_fenced_json(content) or content

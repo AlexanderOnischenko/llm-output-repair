@@ -342,6 +342,28 @@ def test_remove_think_sections_outside_fences_only():
     assert '</think>' not in cleaned
     assert '{"x":1}' in cleaned
 
+@pytest.mark.parametrize("example", [
+    'Example: ```json\n{"draft":[1}\n```',
+    '\n```json\n{"draft":[1}\n```\n',
+    '\n```json\n{"draft":["</think>",1}\n```\n',
+])
+def test_tolerant_json_discards_thought_examples_before_fence_repair(example):
+    assert repair_json(f"<think>{example}</think>\n" + '{"answer":42}') == {"answer": 42}
+
+
+@pytest.mark.parametrize("wrap", ["{}", "```json\n{}\n```"])
+def test_tolerant_json_preserves_think_tags_inside_repaired_strings(wrap):
+    document = '{"items":["<think>keep</think>","</think>"}'
+    source = '<think>discard me</think>\n' + wrap.format(document)
+    assert repair_json(source) == {"items": ["<think>keep</think>", "</think>"]}
+
+
+def test_tolerant_json_rejects_a_repairable_example_without_an_answer():
+    source = '<think>\n```json\n{"draft":[1}\n```\n</think>'
+    with pytest.raises(json.JSONDecodeError):
+        repair_json(source)
+
+
 def test_extract_from_json_fence_wins():
     text = """blah
     ```json
