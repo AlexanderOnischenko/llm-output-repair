@@ -467,9 +467,21 @@ def _escape_prose_quotes(line: str, error: yaml.MarkedYAMLError) -> str | None:
     return None
 
 
-def _align_scalar_entry(lines: List[str], error: yaml.MarkedYAMLError) -> int | None:
+def _overindent(indents: List[int], line: int) -> int | None:
+    if not 0 < line < len(indents) - 1:
+        return None
+    before, current, after = indents[line - 1:line + 2]
+    if before != after or current <= before:
+        return None
+    return current - before
+
+
+def _align_scalar_entry(
+    lines: List[str], indents: List[int], error: yaml.MarkedYAMLError,
+) -> int | None:
     line = error.problem_mark.line
-    if not 0 < line < len(lines) - 1:
+    excess = _overindent(indents, line)
+    if excess is None:
         return None
     if not (
         (isinstance(error, yaml.scanner.ScannerError)
@@ -481,14 +493,11 @@ def _align_scalar_entry(lines: List[str], error: yaml.MarkedYAMLError) -> int | 
         return None
 
     neighbors = lines[line - 1:line + 2]
-    indents = [len(entry) - len(entry.lstrip(" ")) for entry in neighbors]
-    before, current, after = indents
-    if before != after or current <= before:
-        return None
+    neighbor_indents = indents[line - 1:line + 2]
 
     # The two matching neighbors must be scalar entries in the same mapping.
     # Parsing the fragment avoids guessing from the spelling of keys or values.
-    fragment = yaml.compose("".join(entry[indent:] for entry, indent in zip(neighbors, indents)))
+    fragment = yaml.compose("".join(entry[indent:] for entry, indent in zip(neighbors, neighbor_indents)))
     if not isinstance(fragment, yaml.MappingNode) or len(fragment.value) != 3:
         return None
     if not all(
@@ -499,18 +508,27 @@ def _align_scalar_entry(lines: List[str], error: yaml.MarkedYAMLError) -> int | 
         for node in pair
     ):
         return None
-    return current - before
+    return excess
 
 
 def _repair_yaml_syntax(raw: str) -> Any:
     """Try a single evidenced edit before normalization can change source values."""
+    lines = raw.splitlines(keepends=True)
+    indents = [len(line) - len(line.lstrip(" ")) for line in lines]
+    # Both edits have a cheap necessary condition. Leave all decisions about
+    # the actual syntax error and the edited document to the YAML parser.
+    if not (
+        any(line.count('"') >= 4 for line in lines)
+        or any(_overindent(indents, line) is not None for line in range(1, len(lines) - 1))
+    ):
+        return None
+
     try:
         yaml.compose(raw)
     except yaml.MarkedYAMLError as error:
         mark = error.problem_mark
         if mark is None:
             return None
-        lines = raw.splitlines(keepends=True)
         if mark.line >= len(lines):
             return None
         source_line = lines[mark.line]
@@ -518,7 +536,7 @@ def _repair_yaml_syntax(raw: str) -> Any:
         try:
             replacement = _escape_prose_quotes(original, error)
             if replacement is None:
-                excess_indent = _align_scalar_entry(lines, error)
+                excess_indent = _align_scalar_entry(lines, indents, error)
                 if excess_indent is None:
                     return None
                 replacement = original[excess_indent:]
