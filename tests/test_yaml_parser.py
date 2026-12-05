@@ -1,12 +1,104 @@
 import pytest
 import yaml
 
+from llm_output_repair import repair_yaml
 from llm_output_repair.extract_yaml import (
     repair_indentation,
     normalize_continuations,
     quote_arrays,
     extract_yaml_new
 )
+
+@pytest.mark.parametrize("tail", [" today.", ""])
+def test_extract_yaml_recovers_prose_quotes_in_compact_mapping(tail):
+    raw = (
+        'rows:\n'
+        f'  - title: "Mark the task as "reviewed"{tail}" # comment\n'
+        '    active: true\n'
+        '  - title: "Keep this entry"\n'
+    )
+    assert extract_yaml_new(raw) == {
+        "rows": [
+            {"title": f'Mark the task as "reviewed"{tail}', "active": True},
+            {"title": "Keep this entry"},
+        ]
+    }
+
+
+@pytest.mark.parametrize("raw", [
+    'rows:\n  - title: "Mark as "reviewed"\n',
+    'rows:\n  - title: "Mark as "reviewed" today."\n  - title: "Mark as "blocked"\n',
+])
+def test_extract_yaml_preserves_rejections_outside_compact_quote_repair(raw):
+    with pytest.raises(ValueError, match="YAML parse error"):
+        extract_yaml_new(raw)
+
+
+def test_extract_yaml_aligns_a_single_overindented_scalar_between_siblings():
+    original = "config:\n  timeout: 8\n  retries: 2\n  enabled: true\n"
+    malformed = original.replace("  retries:", "   retries:")
+    expected = {"config": {"timeout": 8, "retries": 2, "enabled": True}}
+    assert extract_yaml_new(original) == expected
+    assert extract_yaml_new(malformed) == expected
+
+
+@pytest.mark.parametrize("raw", [
+    "config:\n  timeout: 8\n   retries: 2\n",
+    "config:\n  retries: 8\n   retries: 2\n  enabled: true\n",
+])
+def test_extract_yaml_indentation_does_not_guess_a_sibling_or_drop_a_key(raw):
+    with pytest.raises(ValueError, match="YAML parse error"):
+        extract_yaml_new(raw)
+
+
+def test_tolerant_yaml_repairs_quotes_without_normalizing_the_original_values():
+    source = (
+        'rows:\n'
+        '  - "название задачи": "Say "one]" and "#two" today" # comment\n'
+        '    detail: "before\\n  after"\n'
+    )
+    assert repair_yaml(source) == {
+        "rows": [{"название задачи": 'Say "one]" and "#two" today', "detail": "before\n  after"}],
+    }
+    with pytest.raises(yaml.YAMLError):
+        repair_yaml(source, policy="strict")
+
+
+def test_tolerant_yaml_repairs_quotes_in_a_serialized_rawllm_wrapper():
+    source = 'rows:\n  - title: "Say "one]" today"\n'
+    assert repair_yaml(f"RawLLMOutput(text={source!r}, finish_reason=None)") == {
+        "rows": [{"title": 'Say "one]" today'}],
+    }
+
+
+def test_tolerant_yaml_does_not_let_a_duplicate_overwrite_a_repaired_quote():
+    source = 'rows:\n  - title: "Say "one" today"\n    title: overwritten\n'
+    with pytest.raises(ValueError, match="Duplicate key"):
+        repair_yaml(source)
+
+
+def test_tolerant_yaml_aligns_scalar_siblings_without_restricting_key_or_indent():
+    source = 'prior: "two words"\n    "средний ключ": "more words" # note\npost: false\n'
+    assert repair_yaml(source) == {
+        "prior": "two words", "средний ключ": "more words", "post": False,
+    }
+
+
+def test_tolerant_yaml_alignment_preserves_explicit_yaml_merge_overrides():
+    source = (
+        "config:\n"
+        "  timeout: 8\n"
+        "   retries: 2\n"
+        "  enabled: true\n"
+        "base: &base {title: original}\n"
+        "override: {<<: *base, title: own}\n"
+    )
+    assert repair_yaml(source) == {
+        "config": {"timeout": 8, "retries": 2, "enabled": True},
+        "base": {"title": "original"},
+        "override": {"title": "own"},
+    }
+
 
 def _to_lines(s: str):
     # новый код ждёт список строк
