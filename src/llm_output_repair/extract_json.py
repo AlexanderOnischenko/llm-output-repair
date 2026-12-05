@@ -7,6 +7,7 @@ import codecs
 from textwrap import dedent
 from typing import Any, Optional, List, Tuple, cast
 
+from ._json_decode import checked_decoder
 from ._limits import MAX_INPUT_CHARS, check_input_size
 
 # Each probe passes a suffix to a scanner that can traverse it end to end.
@@ -1129,12 +1130,55 @@ def remove_escaped_quotes_in_keys(text: str) -> str:
 # Основная функция
 # ------------------------------------------------------------
 
+_JSON_MEMBER_BEFORE_COLON = re.compile(r',[ \t\r\n]*"(?:[^"\\]|\\.)*"[ \t\r\n]*\Z')
+
+
+def _repair_missing_array_closer(document: str) -> dict | list | None:
+    """Insert one bracket where an object boundary interrupts a complete array item."""
+    if not document.startswith(("{", "[")) or not document.endswith(("}", "]")):
+        return None
+    decoder = checked_decoder(strict=False)
+    try:
+        decoder.decode(document)
+    except json.JSONDecodeError as error:
+        if error.msg != "Expecting ',' delimiter":
+            return None
+        boundary = document[error.pos:error.pos + 1]
+        if boundary == "}":
+            offset = error.pos
+        elif boundary == ":":
+            member = _JSON_MEMBER_BEFORE_COLON.search(document, 0, error.pos)
+            if member is None:
+                return None
+            offset = member.start()
+        else:
+            return None
+    except (ValueError, RecursionError):
+        return None
+    else:
+        return None
+
+    try:
+        return decoder.decode(document[:offset] + "]" + document[offset:])
+    except (ValueError, RecursionError):
+        return None
+
+
 def extract_json_new(raw: str) -> str:
     """
     Достаёт JSON из текста/фенсов, аккуратно снимает «слои», чинит только
     внестроковые артефакты и возвращает pretty JSON (ensure_ascii=False).
     """
     check_input_size(raw, "JSON")
+    # Use the intact payload before heuristics that may reinterpret string contents
+    # or select a smaller balanced fragment from a malformed document.
+    source = raw.strip()
+    if not source.startswith(("{", "[")):
+        source = _extract_fenced_json(source) or _extract_any_fence(source) or source
+    restored = _repair_missing_array_closer(source)
+    if restored is not None:
+        return json.dumps(restored, indent=2, ensure_ascii=False)
+
     content = dedent(raw).strip()
     content = remove_think_sections(content)
 

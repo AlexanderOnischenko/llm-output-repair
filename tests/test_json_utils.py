@@ -2,6 +2,7 @@ import json
 import re
 import pytest
 
+from llm_output_repair import repair, repair_json
 from llm_output_repair.extract_json import (
     extract_json_new,
     extract_bracketed_json,
@@ -13,6 +14,60 @@ from llm_output_repair.extract_json import (
     _prune_ellipsis_markers,
     _escape_control_chars_inside_strings,
 )
+
+
+def test_extract_json_recovers_missing_array_closer_before_object_end():
+    source = r'{"name":"édition","lines":["one","}", "a\\b"}'
+    assert json.loads(extract_json_new(source)) == {
+        "name": "édition",
+        "lines": ["one", "}", "a\\b"],
+    }
+
+
+@pytest.mark.parametrize("source", [
+    '{"lines":["one"',
+    '{"lines":0,"lines":["one"}',
+])
+def test_extract_json_array_closer_repair_preserves_rejections(source):
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_new(source)
+
+
+def test_extract_json_closes_array_before_next_key_preserving_literal_newline():
+    source = '{"lines":["a\n  b","marker, \\"x\\": y", "}" , "label": "kept"}'
+    assert json.loads(extract_json_new(source)) == {
+        "lines": ["a\n  b", 'marker, "x": y', "}"],
+        "label": "kept",
+    }
+
+
+@pytest.mark.parametrize("source", [
+    '{"lines":[0,"label":true',
+    '{"lines":[0,"label":true,"label":false}',
+])
+def test_extract_json_array_before_key_does_not_complete_truncation_or_collapse_keys(source):
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_new(source)
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ('Result:\n```json\n{"items":[1}\n```', {"items": [1]}),
+        ('```\n{"items":[1}\n```', {"items": [1]}),
+        ('{"outer":{"items":[1},"sibling":2}', {"outer": {"items": [1]}, "sibling": 2}),
+        ('[{"items":[1}]', [{"items": [1]}]),
+        ('{"items":["one\n  two"}', {"items": ["one\n  two"]}),
+    ],
+)
+def test_tolerant_json_array_closer_uses_the_full_payload(source, expected):
+    assert repair_json(source) == expected
+
+
+@pytest.mark.parametrize("policy", ["strict", "safe"])
+def test_json_array_closer_repair_is_tolerant_only(policy):
+    with pytest.raises(ValueError):
+        repair('{"items":[1}', policy=policy)
+
 
 # ─────────────────────────────────────────────────────────────
 # 0) САНИТИ-КЕЙСЫ: «чистый» JSON без мусора
