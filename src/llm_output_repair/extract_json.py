@@ -1141,7 +1141,9 @@ _HASH_COMMENT_OR_STRING = re.compile(_JSON_STRING_TOKEN + r'|(?P<unclosed>")|(?P
 _YAML_ITEM_TOKENS = re.compile(
     _JSON_STRING_TOKEN + r'|(?P<unclosed>")|(?P<delimiter>[\[\]{},])|(?P<marker>-[ \t]+(?="))'
 )
-_ESCAPED_FENCE_TAIL = re.compile(r'[ \t\r\n]*}[ \t]*\r?\n```')
+_CLIPPED_MEMBER_PREFIX = re.compile(r'^"[ \t]*:[ \t\r\n]*')
+_FENCE_OPENING_LINE = re.compile(r'^\x60{3}(?:json)?[ \t]*\r?\n', re.IGNORECASE)
+_FENCE_CLOSING_LINE = re.compile(r'\r?\n[ \t]*\x60{3}[ \t\r\n]*\Z')
 
 
 def _missing_array_closer(document: str, error: json.JSONDecodeError) -> str | None:
@@ -1256,21 +1258,45 @@ def _repair_json_syntax(document: str) -> dict | list | None:
     return None
 
 
-def _recover_escaped_fenced_payload(document: str) -> dict | list | None:
-    # Match a clipped transport prefix and the closing fence inside its string.
-    if not (document.startswith(r'\":') and document.endswith('```"}')):
+def _extract_clipped_fenced_json(document: str) -> str | None:
+    """Undo one clipped JSON-string layer and return the payload up to the fence."""
+    if not document.startswith(r'\"') or not document.endswith("}"):
+        return None
+    encoded = document[:-1].rstrip(" \t\r\n")
+    if not encoded.endswith('"'):
         return None
     try:
-        escaped_content = json.loads('"' + document[:-2] + '"')
-        payload = escaped_content[2:].lstrip(" \t\r\n")
-        if not payload.startswith(("{", "[")):
-            return None
-        value, end = checked_decoder().raw_decode(payload)
-    except (ValueError, RecursionError):
+        decoded = json.loads('"' + encoded)
+    except ValueError:
         return None
-    if _ESCAPED_FENCE_TAIL.fullmatch(payload[end:]):
-        return value
-    return None
+    prefix = _CLIPPED_MEMBER_PREFIX.match(decoded)
+    if prefix is None:
+        return None
+    content = decoded[prefix.end():]
+    opening = _FENCE_OPENING_LINE.match(content)
+    if opening is not None:
+        content = content[opening.end():]
+    closing = _FENCE_CLOSING_LINE.search(content)
+    if closing is None:
+        return None
+    payload = content[:closing.start()].strip(" \t\r\n")
+    return payload if payload.startswith(("{", "[")) else None
+
+
+def _decode_clipped_fenced_json(payload: str) -> dict | list:
+    """Decode the whole recognized payload, allowing one surplus envelope brace."""
+    decoder = checked_decoder()
+    try:
+        return decoder.decode(payload)
+    except json.JSONDecodeError as error:
+        if error.msg == "Extra data" and payload[error.pos:].strip(" \t\r\n") == "}":
+            return decoder.decode(payload[:error.pos])
+        repaired = _repair_json_syntax(payload)
+        if repaired is None and payload.endswith("}"):
+            repaired = _repair_json_syntax(payload[:-1].rstrip(" \t\r\n"))
+        if repaired is not None:
+            return repaired
+        raise
 
 
 def extract_json_new(raw: str) -> str:
@@ -1282,8 +1308,9 @@ def extract_json_new(raw: str) -> str:
     # Use the intact payload before heuristics that may reinterpret string contents
     # or select a smaller balanced fragment from a malformed document.
     source = raw.strip()
-    restored = _recover_escaped_fenced_payload(source)
-    if restored is not None:
+    clipped = _extract_clipped_fenced_json(source)
+    if clipped is not None:
+        restored = _decode_clipped_fenced_json(clipped)
         return json.dumps(restored, indent=2, ensure_ascii=False)
     if not source.startswith(("{", "[")):
         source = _extract_fenced_json(source) or _extract_any_fence(source) or source

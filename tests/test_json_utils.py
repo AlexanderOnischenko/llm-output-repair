@@ -13,7 +13,6 @@ from llm_output_repair.extract_json import (
     _replace_ellipsis_outside_strings,
     _prune_ellipsis_markers,
     _escape_control_chars_inside_strings,
-    _recover_escaped_fenced_payload,
 )
 
 
@@ -149,11 +148,34 @@ def test_extract_json_recovers_complete_payload_from_clipped_escaped_fence(paylo
     assert json.loads(extract_json_new(clipped)) == payload
 
 
-def test_escaped_fence_recovery_requires_one_complete_payload():
-    envelope = '": {"one": 1} {"two": 2}\n}\n```'
+@pytest.mark.parametrize("opening", ["", "```JSON\r\n"])
+def test_tolerant_json_clipped_fence_does_not_require_a_surplus_brace(opening):
+    envelope = '" \t: ' + opening + '{"name":"Київ","text":"quotes and ```"}\r\n  ```'
+    clipped = json.dumps(envelope, ensure_ascii=False)[1:] + ' \t}'
+    assert repair_json(clipped) == {"name": "Київ", "text": "quotes and ```"}
+
+
+def test_tolerant_json_repairs_the_document_inside_a_clipped_fence():
+    envelope = '": {"items":[- "one", - "two"],"other":true}\n}\n```'
     clipped = json.dumps(envelope)[1:] + '}'
-    assert _recover_escaped_fenced_payload(clipped) is None
-    assert json.loads(extract_json_new('{"": {"one": 1}}')) == {"": {"one": 1}}
+    assert repair_json(clipped) == {"items": ["one", "two"], "other": True}
+
+
+@pytest.mark.parametrize("payload", [
+    '{"one": 1} {"two": 2}',
+    '{"items": [{"complete": true},',
+    '{"one": 1, "one": 2}',
+])
+def test_escaped_fence_recovery_requires_one_complete_payload(payload):
+    envelope = '": ' + payload + '\n}\n```'
+    clipped = json.dumps(envelope)[1:] + '}'
+    with pytest.raises(ValueError):
+        repair_json(clipped)
+
+
+def test_tolerant_json_preserves_the_empty_key_of_a_complete_object():
+    assert repair_json('{"": {"one": 1}}') == {"": {"one": 1}}
+
 
 def test_tolerant_json_backtick_repair_allows_different_indents_inside_a_fence():
     source = '```json\n{"items": [\n  "one` ,\n    "two"\n]}\n```'
