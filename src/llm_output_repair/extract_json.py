@@ -1136,8 +1136,11 @@ _BACKTICK_AT_STRING_END = re.compile(
     r'(?P<closer>\x60)(?=[ \t]*(?:,[ \t]*\r?\n[ \t]*"|(?:\r?\n[ \t]*)?\]))',
     re.MULTILINE,
 )
-_HASH_COMMENT_OR_STRING = re.compile(r'"(?:[^"\\]|\\[\s\S])*"|(?P<unclosed>")|(?P<comment>#[^\r\n]*)')
-_YAML_STRING_ITEM_MARKER = re.compile(r'-[ \t]+(?=")')
+_JSON_STRING_TOKEN = r'"(?:[^"\\]|\\[\s\S])*"'
+_HASH_COMMENT_OR_STRING = re.compile(_JSON_STRING_TOKEN + r'|(?P<unclosed>")|(?P<comment>#[^\r\n]*)')
+_YAML_ITEM_TOKENS = re.compile(
+    _JSON_STRING_TOKEN + r'|(?P<unclosed>")|(?P<delimiter>[\[\]{},])|(?P<marker>-[ \t]+(?="))'
+)
 _ESCAPED_FENCE_TAIL = re.compile(r'[ \t\r\n]*}[ \t]*\r?\n```')
 
 
@@ -1166,19 +1169,37 @@ def _replace_backtick_closer(document: str) -> str | None:
     return document[:offset] + '"' + document[offset + 1:]
 
 
-def _remove_yaml_string_item_marker(document: str, error: json.JSONDecodeError) -> str | None:
-    if error.msg != "Expecting value":
+def _remove_yaml_string_item_markers(document: str, error: json.JSONDecodeError) -> str | None:
+    if error.msg != "Expecting value" or document[error.pos:error.pos + 1] != "-":
         return None
-    marker = _YAML_STRING_ITEM_MARKER.match(document, error.pos)
-    if marker is None:
+
+    parents = []
+    parts = []
+    offset = 0
+    item_start = None
+    for token in _YAML_ITEM_TOKENS.finditer(document):
+        if token.lastgroup == "unclosed":
+            return None
+        if token.lastgroup == "marker":
+            if item_start is not None and not document[item_start:token.start()].strip(" \r\n\t"):
+                parts.append(document[offset:token.start()])
+                offset = token.end()
+        item_start = None
+
+        if token.lastgroup == "delimiter":
+            delimiter = token.group()
+            if delimiter in "[{":
+                parents.append(delimiter)
+            elif delimiter in "]}":
+                if not parents or parents.pop() != ("[" if delimiter == "]" else "{"):
+                    return None
+            if delimiter in "[," and parents and parents[-1] == "[":
+                item_start = token.end()
+
+    if not parts:
         return None
-    line_start = document.rfind("\n", 0, marker.start()) + 1
-    if (
-        document[line_start:marker.start()].strip(" \t")
-        or not document[:line_start].rstrip(" \r\n\t").endswith(("[", ","))
-    ):
-        return None
-    return document[:marker.start()] + document[marker.end():]
+    parts.append(document[offset:])
+    return "".join(parts)
 
 
 def _strip_hash_comments(document: str) -> str | None:
@@ -1204,7 +1225,7 @@ def _repair_json_syntax(document: str) -> dict | list | None:
     try:
         decoder.decode(document)
     except json.JSONDecodeError as error:
-        candidate = _missing_array_closer(document, error) or _remove_yaml_string_item_marker(
+        candidate = _missing_array_closer(document, error) or _remove_yaml_string_item_markers(
             document, error
         )
     except (ValueError, RecursionError):

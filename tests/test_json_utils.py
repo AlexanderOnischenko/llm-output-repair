@@ -116,9 +116,23 @@ def test_extract_json_removes_a_yaml_marker_before_a_quoted_array_item():
     }
 
 
+def test_tolerant_json_removes_markers_from_inline_and_nested_array_items():
+    source = '{"items":[- "first", {"nested":[- "second"]}, -2, "- literal"], "other":true}'
+    assert repair_json(source) == {
+        "items": ["first", {"nested": ["second"]}, -2, "- literal"], "other": True,
+    }
+
+
+@pytest.mark.parametrize("policy", ["strict", "safe"])
+def test_yaml_markers_in_json_require_tolerant_policy(policy):
+    with pytest.raises(ValueError):
+        repair('{"items":[- "first"]}', policy=policy)
+
+
 @pytest.mark.parametrize("source", [
     '{"items": [\n  "one",\n  - "two"\n',
     '{"item":\n  - "one"\n}',
+    '{"items":[- "one"], - "key": 1}',
 ])
 def test_extract_json_does_not_treat_a_yaml_marker_as_an_object_value(source):
     with pytest.raises(json.JSONDecodeError):
