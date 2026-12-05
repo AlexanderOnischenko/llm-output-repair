@@ -1138,6 +1138,7 @@ _BACKTICK_AT_STRING_END = re.compile(
 )
 _HASH_COMMENT_OR_STRING = re.compile(r'"(?:[^"\\]|\\[\s\S])*"|(?P<unclosed>")|(?P<comment>#[^\r\n]*)')
 _YAML_STRING_ITEM_MARKER = re.compile(r'-[ \t]+(?=")')
+_ESCAPED_FENCE_TAIL = re.compile(r'[ \t\r\n]*}[ \t]*\r?\n```')
 
 
 def _missing_array_closer(document: str, error: json.JSONDecodeError) -> str | None:
@@ -1234,6 +1235,23 @@ def _repair_json_syntax(document: str) -> dict | list | None:
     return None
 
 
+def _recover_escaped_fenced_payload(document: str) -> dict | list | None:
+    # Match a clipped transport prefix and the closing fence inside its string.
+    if not (document.startswith(r'\":') and document.endswith('```"}')):
+        return None
+    try:
+        escaped_content = json.loads('"' + document[:-2] + '"')
+        payload = escaped_content[2:].lstrip(" \t\r\n")
+        if not payload.startswith(("{", "[")):
+            return None
+        value, end = checked_decoder().raw_decode(payload)
+    except (ValueError, RecursionError):
+        return None
+    if _ESCAPED_FENCE_TAIL.fullmatch(payload[end:]):
+        return value
+    return None
+
+
 def extract_json_new(raw: str) -> str:
     """
     Достаёт JSON из текста/фенсов, аккуратно снимает «слои», чинит только
@@ -1243,6 +1261,9 @@ def extract_json_new(raw: str) -> str:
     # Use the intact payload before heuristics that may reinterpret string contents
     # or select a smaller balanced fragment from a malformed document.
     source = raw.strip()
+    restored = _recover_escaped_fenced_payload(source)
+    if restored is not None:
+        return json.dumps(restored, indent=2, ensure_ascii=False)
     if not source.startswith(("{", "[")):
         source = _extract_fenced_json(source) or _extract_any_fence(source) or source
     restored = _repair_json_syntax(source)

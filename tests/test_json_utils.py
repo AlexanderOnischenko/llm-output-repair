@@ -13,6 +13,7 @@ from llm_output_repair.extract_json import (
     _replace_ellipsis_outside_strings,
     _prune_ellipsis_markers,
     _escape_control_chars_inside_strings,
+    _recover_escaped_fenced_payload,
 )
 
 
@@ -122,6 +123,23 @@ def test_extract_json_removes_a_yaml_marker_before_a_quoted_array_item():
 def test_extract_json_does_not_treat_a_yaml_marker_as_an_object_value(source):
     with pytest.raises(json.JSONDecodeError):
         extract_json_new(source)
+
+
+@pytest.mark.parametrize("payload", [
+    {"name": "Київ", "path": r"C:\temp", "text": 'has "quotes"'},
+    [{"answer": "one\ntwo"}, {"answer": "three"}],
+])
+def test_extract_json_recovers_complete_payload_from_clipped_escaped_fence(payload):
+    envelope = '": ' + json.dumps(payload, ensure_ascii=False) + '\n}\n```'
+    clipped = json.dumps(envelope, ensure_ascii=False)[1:] + '}'
+    assert json.loads(extract_json_new(clipped)) == payload
+
+
+def test_escaped_fence_recovery_requires_one_complete_payload():
+    envelope = '": {"one": 1} {"two": 2}\n}\n```'
+    clipped = json.dumps(envelope)[1:] + '}'
+    assert _recover_escaped_fenced_payload(clipped) is None
+    assert json.loads(extract_json_new('{"": {"one": 1}}')) == {"": {"one": 1}}
 
 def test_tolerant_json_backtick_repair_allows_different_indents_inside_a_fence():
     source = '```json\n{"items": [\n  "one` ,\n    "two"\n]}\n```'
