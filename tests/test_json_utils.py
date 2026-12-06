@@ -351,6 +351,26 @@ def test_tolerant_json_discards_thought_examples_before_fence_repair(example):
     assert repair_json(f"<think>{example}</think>\n" + '{"answer":42}') == {"answer": 42}
 
 
+@pytest.mark.parametrize("separator", ["\n", " "])
+def test_tolerant_json_discards_thoughts_with_unmatched_prose_quotes(separator):
+    source = '<think>{"draft":1} Note: " character.</think>' + separator + '{"answer":42}'
+    assert repair_json(source) == {"answer": 42}
+
+
+def test_tolerant_json_ignores_think_terminators_inside_unfenced_json_examples():
+    source = (
+        '<think>{"example":"</think>"}\n'
+        '```json\n{"draft":[1}\n```\n'
+        '</think>\n{"answer":42}'
+    )
+    assert repair_json(source) == {"answer": 42}
+
+
+def test_tolerant_json_preserves_think_tags_inside_multiline_strings():
+    source = '<think>discard</think>\n{"items":["one\n<think>keep</think>\ntwo"}'
+    assert repair_json(source) == {"items": ["one\n<think>keep</think>\ntwo"]}
+
+
 @pytest.mark.parametrize("wrap", ["{}", "```json\n{}\n```"])
 def test_tolerant_json_preserves_think_tags_inside_repaired_strings(wrap):
     document = '{"items":["<think>keep</think>","</think>"}'

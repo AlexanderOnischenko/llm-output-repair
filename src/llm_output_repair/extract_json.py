@@ -126,9 +126,14 @@ def extract_bracketed_json(text: str) -> Optional[str]:
 # ------------------------------------------------------------
 
 _JSON_STRING_TOKEN = r'"(?:[^"\\]|\\[\s\S])*"'
-_THINK_TOKENS = re.compile(
-    r"```.*?```|" + _JSON_STRING_TOKEN
-    + r"|(?P<opening><think\b[^<>]*>)|(?P<closing></think\s*>)",
+_FENCED_TOKEN = r"```.*?```"
+_THINK_TAG_TOKENS = r"(?P<opening><think\b[^<>]*>)|(?P<closing></think\s*>)"
+_RESPONSE_TOKENS = re.compile(
+    f"{_FENCED_TOKEN}|{_JSON_STRING_TOKEN}|{_THINK_TAG_TOKENS}",
+    re.DOTALL | re.IGNORECASE,
+)
+_THOUGHT_TOKENS = re.compile(
+    f"{_FENCED_TOKEN}|{_THINK_TAG_TOKENS}" + r"|(?P<container>[\[{])",
     re.DOTALL | re.IGNORECASE,
 )
 
@@ -138,12 +143,31 @@ def remove_think_sections(text: str) -> str:
     if "<" not in text:
         return text
 
+    decoder = json.JSONDecoder(strict=False)
+    remaining = _MAX_CANDIDATE_SEARCH_CHARS
     parts = []
     offset = 0
     depth = 0
     start = 0
-    for token in _THINK_TOKENS.finditer(text):
-        if token.lastgroup == "opening":
+    scan = 0
+    while True:
+        tokens = _THOUGHT_TOKENS if depth else _RESPONSE_TOKENS
+        token = tokens.search(text, scan)
+        if token is None:
+            break
+        scan = token.end()
+        if token.lastgroup == "container":
+            # A complete JSON example can contain literal thought tags.
+            # Standalone quotation marks in thought prose carry no such evidence.
+            try:
+                _, scan = decoder.raw_decode(text, token.start())
+            except (ValueError, RecursionError):
+                # Successful probes consume disjoint spans. Bound the work
+                # from malformed examples that can be probed at several starts.
+                remaining -= len(text) - token.start()
+                if remaining < 0:
+                    raise ValueError("JSON thought candidate search limit exceeded") from None
+        elif token.lastgroup == "opening":
             if depth == 0:
                 start = token.start()
             depth += 1
