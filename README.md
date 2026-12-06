@@ -11,7 +11,7 @@ Install the package in a fresh Python 3.11–3.13 environment:
 
 ```sh
 python -m venv .venv
-.venv/bin/python -m pip install structured-output-repair==0.4.0
+.venv/bin/python -m pip install structured-output-repair==0.4.1
 ```
 
 On Windows, use `.venv\Scripts\python.exe`. For a local build, install the wheel by its file path.
