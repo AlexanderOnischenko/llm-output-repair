@@ -4,6 +4,7 @@ import logging
 import math
 import re
 from ._grammar import check_schema, resolve_array_strings
+from ._json_decode import checked_decoder
 from ._limits import MAX_INPUT_CHARS as MAX_REPAIR_CHARS, check_input_size
 from .crash_logger import CrashLogger, capture_failure
 from .crash_recorder import CrashRecorder, _capture_failure
@@ -11,22 +12,8 @@ from .extract_json import extract_json_new, quote_unquoted_keys, escape_control_
 
 log = logging.getLogger(__name__)
 
-def _unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON key")
-        result[key] = value
-    return result
-
-def _constant(value):
-    raise ValueError("Non-finite JSON constant")
-
 def _decode(text, *, parse_float=float, strict=True):
-    return json.loads(
-        text, object_pairs_hook=_unique, parse_constant=_constant, parse_float=parse_float, strict=strict,
-    )
-
+    return checked_decoder(parse_float=parse_float, strict=strict).decode(text)
 
 def _finite_float(token):
     value = float(token)
@@ -36,10 +23,7 @@ def _finite_float(token):
 
 
 def _decode_prefix(text, start=0):
-    decoder = json.JSONDecoder(
-        object_pairs_hook=_unique, parse_constant=_constant, parse_float=_finite_float,
-    )
-    return decoder.raw_decode(text, start)
+    return checked_decoder(parse_float=_finite_float).raw_decode(text, start)
 
 
 def _object_end(text):

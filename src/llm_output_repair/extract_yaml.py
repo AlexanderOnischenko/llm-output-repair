@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 from io import StringIO
+from collections.abc import Hashable
 from dataclasses import is_dataclass, asdict
 from typing import List, Any, Mapping, Iterable, Optional
 try:
@@ -386,9 +387,179 @@ def _fix_multiline_quoted_containers(text: str) -> str:
         out = re.sub(r'"\s*\Z', "", out)
     return out
 
+class _UniqueMappingLoader(yaml.SafeLoader):
+    """Reject repeated explicit keys while retaining YAML merge overrides."""
+
+    def __init__(self, stream):
+        super().__init__(stream)
+        self._checked_mappings = set()
+
+    def flatten_mapping(self, node):
+        if node not in self._checked_mappings:
+            self._checked_mappings.add(node)
+            keys = set()
+            for key, _ in node.value:
+                if key.tag == "tag:yaml.org,2002:merge":
+                    continue
+                if key.tag == "tag:yaml.org,2002:value":
+                    value = key.value
+                else:
+                    value = self.construct_object(key)
+                if not isinstance(value, Hashable):
+                    raise yaml.YAMLError("Unhashable key in repaired mapping")
+                if value in keys:
+                    raise yaml.YAMLError("Duplicate key in repaired mapping")
+                keys.add(value)
+        super().flatten_mapping(node)
+
+
+_QUOTE_OR_ESCAPE = re.compile(r'\\.|"')
+
+
+_QUOTED_VALUE_END = re.compile(r'[ \t]*(?:[ \t]#|\Z)')
+_YAML_LINE_BREAKS = "\r\n\x85\u2028\u2029"
+
+
+def _escape_prose_quotes(line: str, error: yaml.MarkedYAMLError) -> str | None:
+    mark = error.problem_mark
+    if (
+        not isinstance(error, yaml.parser.ParserError)
+        or error.context != "while parsing a block mapping"
+        or error.problem != "expected <block end>, but found '<scalar>'"
+    ):
+        return None
+
+    # Read the key boundary from YAML tokens, including quoted and Unicode keys.
+    for token in yaml.scan(line):
+        if isinstance(token, yaml.tokens.ValueToken):
+            offset = token.end_mark.column
+            break
+    else:
+        return None
+
+    value = line[offset:]
+    opening = len(line) - len(value.lstrip(" \t"))
+    if opening >= min(mark.column, len(line)) or line[opening] != '"':
+        return None
+
+    quotes = []
+    for match in _QUOTE_OR_ESCAPE.finditer(line, opening + 1):
+        if match.group() != '"':
+            continue
+        if _QUOTED_VALUE_END.match(line, match.end()):
+            if (
+                len(quotes) < 2
+                or len(quotes) % 2
+                or not quotes[0] < mark.column <= quotes[1]
+                or not line[opening + 1:quotes[0]].strip()
+                or any(not line[start + 1:end].strip() for start, end in zip(quotes[::2], quotes[1::2]))
+            ):
+                return None
+
+            pieces = []
+            start = 0
+            for quote in quotes:
+                pieces.append(line[start:quote])
+                start = quote
+            pieces.append(line[start:])
+            return "\\".join(pieces)
+        quotes.append(match.start())
+    return None
+
+
+def _overindent(indents: List[int], line: int) -> int | None:
+    if not 0 < line < len(indents) - 1:
+        return None
+    before, current, after = indents[line - 1:line + 2]
+    if before != after or current <= before:
+        return None
+    return current - before
+
+
+def _align_scalar_entry(
+    lines: List[str], indents: List[int], error: yaml.MarkedYAMLError,
+) -> int | None:
+    line = error.problem_mark.line
+    excess = _overindent(indents, line)
+    if excess is None:
+        return None
+    if not (
+        (isinstance(error, yaml.scanner.ScannerError)
+         and error.problem == "mapping values are not allowed here")
+        or (isinstance(error, yaml.parser.ParserError)
+            and error.context == "while parsing a block mapping"
+            and error.problem == "expected <block end>, but found '<block mapping start>'")
+    ):
+        return None
+
+    neighbors = lines[line - 1:line + 2]
+    neighbor_indents = indents[line - 1:line + 2]
+
+    # The two matching neighbors must be scalar entries in the same mapping.
+    # Parsing the fragment avoids guessing from the spelling of keys or values.
+    fragment = yaml.compose("".join(entry[indent:] for entry, indent in zip(neighbors, neighbor_indents)))
+    if not isinstance(fragment, yaml.MappingNode) or len(fragment.value) != 3:
+        return None
+    if not all(
+        isinstance(node, yaml.ScalarNode)
+        and node.start_mark.line == index == node.end_mark.line
+        and node.start_mark.index != node.end_mark.index
+        for index, pair in enumerate(fragment.value)
+        for node in pair
+    ):
+        return None
+    return excess
+
+
+def _repair_yaml_syntax(raw: str) -> Any:
+    """Try a single evidenced edit before normalization can change source values."""
+    lines = raw.splitlines(keepends=True)
+    indents = [len(line) - len(line.lstrip(" ")) for line in lines]
+    # Both edits have a cheap necessary condition. Leave all decisions about
+    # the actual syntax error and the edited document to the YAML parser.
+    if not (
+        any(line.count('"') >= 4 for line in lines)
+        or any(_overindent(indents, line) is not None for line in range(1, len(lines) - 1))
+    ):
+        return None
+
+    try:
+        yaml.compose(raw)
+    except yaml.MarkedYAMLError as error:
+        mark = error.problem_mark
+        if mark is None:
+            return None
+        if mark.line >= len(lines):
+            return None
+        source_line = lines[mark.line]
+        original = source_line.rstrip(_YAML_LINE_BREAKS)
+        try:
+            replacement = _escape_prose_quotes(original, error)
+            if replacement is None:
+                excess_indent = _align_scalar_entry(lines, indents, error)
+                if excess_indent is None:
+                    return None
+                replacement = original[excess_indent:]
+        except yaml.YAMLError:
+            return None
+        lines[mark.line] = replacement + source_line[len(original):]
+        try:
+            return yaml.load("".join(lines), Loader=_UniqueMappingLoader)
+        except yaml.YAMLError as rejected:
+            raise ValueError(f"YAML parse error: {rejected}") from rejected
+    except (yaml.YAMLError, RecursionError):
+        return None
+    return None
+
+
 # === Main beautification ===
 
 def beautify_yaml_from_string(raw: str) -> Any:
+    repaired = _repair_yaml_syntax(raw)
+    return _beautify_yaml(raw) if repaired is None else repaired
+
+
+def _beautify_yaml(raw: str) -> Any:
     raw = _fix_multiline_quoted_containers(raw)
     lines = split_yaml_lines(raw)
     lines = decode_escapes(lines)
@@ -429,10 +600,6 @@ _RAWLLM_REPR_RE = re.compile(
 
 def _strip_code_fences(s: str) -> str:
     return _CODE_FENCE_RE.sub("", s)
-
-def _unwrap_rawllm_repr(s: str) -> str:
-    m = _RAWLLM_REPR_RE.search(s)
-    return m.group("body") if m else s
 
 def _maybe_unquote_entire_string(s: str) -> str:
     """
@@ -584,11 +751,20 @@ def extract_yaml_new(raw: str) -> Any:
     # 0) Снять fenced code, если было
     s = _strip_code_fences(s)
 
-    # 1) Развернуть RawLLMOutput(..., text='...')
-    s = _unwrap_rawllm_repr(s)
+    # Keep the decoded literal for syntax repair and the historical body
+    # for normalization when the syntax repair does not apply.
+    wrapper = _RAWLLM_REPR_RE.search(s)
+    if wrapper:
+        s = wrapper["body"]
+        quote = wrapper["q"]
+        source = _maybe_unquote_entire_string(quote + s + quote)
+        s = _maybe_unquote_entire_string(s)
+    else:
+        s = source = _maybe_unquote_entire_string(s)
 
-    # 2) Если вся строка целиком в кавычках — разворачиваем
-    s = _maybe_unquote_entire_string(s)
+    repaired = _repair_yaml_syntax(source)
+    if repaired is not None:
+        return repaired
 
     # 3) Частые экранированные последовательности без внешних кавычек
     # 3) Нормализуем конкретные эскейпы (БЕЗ глобального '\\' -> '\')
@@ -612,7 +788,7 @@ def extract_yaml_new(raw: str) -> Any:
     if not stripped:
         return None
 
-    data = beautify_yaml_from_string(stripped)
+    data = _beautify_yaml(stripped)
     if isinstance(data, dict) and None in data:
         val = data[None]
         if val in (None, {}) or (isinstance(val, list) and not val):

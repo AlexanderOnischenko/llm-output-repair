@@ -2,6 +2,7 @@ import json
 import re
 import pytest
 
+from llm_output_repair import repair, repair_json
 from llm_output_repair.extract_json import (
     extract_json_new,
     extract_bracketed_json,
@@ -13,6 +14,184 @@ from llm_output_repair.extract_json import (
     _prune_ellipsis_markers,
     _escape_control_chars_inside_strings,
 )
+
+
+def test_extract_json_recovers_missing_array_closer_before_object_end():
+    source = r'{"name":"édition","lines":["one","}", "a\\b"}'
+    assert json.loads(extract_json_new(source)) == {
+        "name": "édition",
+        "lines": ["one", "}", "a\\b"],
+    }
+
+
+@pytest.mark.parametrize("source", [
+    '{"lines":["one"',
+    '{"lines":0,"lines":["one"}',
+])
+def test_extract_json_array_closer_repair_preserves_rejections(source):
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_new(source)
+
+
+def test_extract_json_closes_array_before_next_key_preserving_literal_newline():
+    source = '{"lines":["a\n  b","marker, \\"x\\": y", "}" , "label": "kept"}'
+    assert json.loads(extract_json_new(source)) == {
+        "lines": ["a\n  b", 'marker, "x": y', "}"],
+        "label": "kept",
+    }
+
+
+@pytest.mark.parametrize("source", [
+    '{"lines":[0,"label":true',
+    '{"lines":[0,"label":true,"label":false}',
+])
+def test_extract_json_array_before_key_does_not_complete_truncation_or_collapse_keys(source):
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_new(source)
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ('Result:\n```json\n{"items":[1}\n```', {"items": [1]}),
+        ('```\n{"items":[1}\n```', {"items": [1]}),
+        ('{"outer":{"items":[1},"sibling":2}', {"outer": {"items": [1]}, "sibling": 2}),
+        ('[{"items":[1}]', [{"items": [1]}]),
+        ('{"items":["one\n  two"}', {"items": ["one\n  two"]}),
+    ],
+)
+def test_tolerant_json_array_closer_uses_the_full_payload(source, expected):
+    assert repair_json(source) == expected
+
+
+@pytest.mark.parametrize("policy", ["strict", "safe"])
+def test_json_array_closer_repair_is_tolerant_only(policy):
+    with pytest.raises(ValueError):
+        repair('{"items":[1}', policy=policy)
+
+
+def test_extract_json_recovers_complete_object_with_one_backtick_string_closer():
+    source = (
+        '{"items": [\n'
+        '  "one\x60,\n'
+        '  "keep \x60 inside this string",\n'
+        '  {"nested": true}\n'
+        '], "last": 2}'
+    )
+    assert json.loads(extract_json_new(source)) == {
+        "items": ["one", "keep \x60 inside this string", {"nested": True}],
+        "last": 2,
+    }
+
+
+def test_extract_json_backtick_repair_preserves_rejection_of_truncated_object():
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_new('{"items": [\n  "one\x60,\n  "next"\n')
+
+
+@pytest.mark.parametrize("suffix", ["", "\n}"])
+def test_extract_json_recovers_complete_object_with_hash_comments_after_strings(suffix):
+    source = (
+        '{"items": [\n'
+        '  "keep # literal",  # comment with a dangling quote ",\n'
+        '  "two"  # final item\n'
+        '], "other": 3}' + suffix
+    )
+    assert json.loads(extract_json_new(source)) == {
+        "items": ["keep # literal", "two"],
+        "other": 3,
+    }
+
+
+def test_extract_json_hash_comments_do_not_complete_truncated_object():
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_new('{"items": [\n  "one", # note\n  "two"\n')
+
+
+def test_extract_json_removes_a_yaml_marker_before_a_quoted_array_item():
+    source = '{"items": [\n  "- literal",\n  - "next",\n  -2\n], "other": true}'
+    assert json.loads(extract_json_new(source)) == {
+        "items": ["- literal", "next", -2],
+        "other": True,
+    }
+
+
+def test_tolerant_json_removes_markers_from_inline_and_nested_array_items():
+    source = '{"items":[- "first", {"nested":[- "second"]}, -2, "- literal"], "other":true}'
+    assert repair_json(source) == {
+        "items": ["first", {"nested": ["second"]}, -2, "- literal"], "other": True,
+    }
+
+
+@pytest.mark.parametrize("policy", ["strict", "safe"])
+def test_yaml_markers_in_json_require_tolerant_policy(policy):
+    with pytest.raises(ValueError):
+        repair('{"items":[- "first"]}', policy=policy)
+
+
+@pytest.mark.parametrize("source", [
+    '{"items": [\n  "one",\n  - "two"\n',
+    '{"item":\n  - "one"\n}',
+    '{"items":[- "one"], - "key": 1}',
+])
+def test_extract_json_does_not_treat_a_yaml_marker_as_an_object_value(source):
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_new(source)
+
+
+@pytest.mark.parametrize("payload", [
+    {"name": "Київ", "path": r"C:\temp", "text": 'has "quotes"'},
+    [{"answer": "one\ntwo"}, {"answer": "three"}],
+])
+def test_extract_json_recovers_complete_payload_from_clipped_escaped_fence(payload):
+    envelope = '": ' + json.dumps(payload, ensure_ascii=False) + '\n}\n```'
+    clipped = json.dumps(envelope, ensure_ascii=False)[1:] + '}'
+    assert json.loads(extract_json_new(clipped)) == payload
+
+
+@pytest.mark.parametrize("opening", ["", "```JSON\r\n"])
+def test_tolerant_json_clipped_fence_does_not_require_a_surplus_brace(opening):
+    envelope = '" \t: ' + opening + '{"name":"Київ","text":"quotes and ```"}\r\n  ```'
+    clipped = json.dumps(envelope, ensure_ascii=False)[1:] + ' \t}'
+    assert repair_json(clipped) == {"name": "Київ", "text": "quotes and ```"}
+
+
+def test_tolerant_json_repairs_the_document_inside_a_clipped_fence():
+    envelope = '": {"items":[- "one", - "two"],"other":true}\n}\n```'
+    clipped = json.dumps(envelope)[1:] + '}'
+    assert repair_json(clipped) == {"items": ["one", "two"], "other": True}
+
+
+@pytest.mark.parametrize("payload", [
+    '{"one": 1} {"two": 2}',
+    '{"items": [{"complete": true},',
+    '{"one": 1, "one": 2}',
+])
+def test_escaped_fence_recovery_requires_one_complete_payload(payload):
+    envelope = '": ' + payload + '\n}\n```'
+    clipped = json.dumps(envelope)[1:] + '}'
+    with pytest.raises(ValueError):
+        repair_json(clipped)
+
+
+def test_tolerant_json_preserves_the_empty_key_of_a_complete_object():
+    assert repair_json('{"": {"one": 1}}') == {"": {"one": 1}}
+
+
+def test_tolerant_json_backtick_repair_allows_different_indents_inside_a_fence():
+    source = '```json\n{"items": [\n  "one` ,\n    "two"\n]}\n```'
+    assert repair_json(source) == {"items": ["one", "two"]}
+
+
+def test_tolerant_json_hash_comments_preserve_multiline_strings_and_other_values():
+    source = (
+        '{"items": [\n  "line one\n  # literal",\n'
+        '  2, # remove this comment with "quote"\n'
+        '  false # remove this too\n], "tag": "# also literal"}'
+    )
+    assert repair_json(source) == {
+        "items": ["line one\n  # literal", 2, False], "tag": "# also literal",
+    }
+
 
 # ─────────────────────────────────────────────────────────────
 # 0) САНИТИ-КЕЙСЫ: «чистый» JSON без мусора
@@ -162,6 +341,97 @@ def test_remove_think_sections_outside_fences_only():
     assert '<think>' not in cleaned
     assert '</think>' not in cleaned
     assert '{"x":1}' in cleaned
+
+@pytest.mark.parametrize("example", [
+    'Example: ```json\n{"draft":[1}\n```',
+    '\n```json\n{"draft":[1}\n```\n',
+    '\n```json\n{"draft":["</think>",1}\n```\n',
+])
+def test_tolerant_json_discards_thought_examples_before_fence_repair(example):
+    assert repair_json(f"<think>{example}</think>\n" + '{"answer":42}') == {"answer": 42}
+
+
+@pytest.mark.parametrize("separator", ["\n", " "])
+def test_tolerant_json_discards_thoughts_with_unmatched_prose_quotes(separator):
+    source = '<think>{"draft":1} Note: " character.</think>' + separator + '{"answer":42}'
+    assert repair_json(source) == {"answer": 42}
+
+
+@pytest.mark.parametrize("separator", ["\n", " "])
+def test_tolerant_json_discards_thoughts_after_an_unmatched_preamble_quote(separator):
+    source = 'A lone " marker. <think>{"draft":1}</think>' + separator + '{"answer":42}'
+    assert repair_json(source) == {"answer": 42}
+
+
+@pytest.mark.parametrize("document", [
+    '{item: "<think>literal</think>"}',
+    '{"item": /* note */ "<think>literal</think>"}',
+    '{"item":"<think>literal</think>",}',
+])
+def test_tolerant_json_preserves_think_tags_through_legacy_syntax_repairs(document):
+    source = '<think>discard</think>\n' + document
+    assert repair_json(source) == {"item": "<think>literal</think>"}
+
+
+def test_tolerant_json_preserves_think_tags_in_a_quoted_response():
+    document = '{"item":"<think>literal</think>"}'
+    source = '<think>discard</think>\n' + json.dumps(document)
+    assert repair_json(source) == {"item": "<think>literal</think>"}
+
+
+def test_tolerant_json_preserves_think_tags_in_a_clipped_quoted_response():
+    envelope = '\": {"item":"<think>literal</think>"}\n}\n```'
+    source = '<think>discard</think>\n' + json.dumps(envelope)[1:] + '}'
+    assert repair_json(source) == {"item": "<think>literal</think>"}
+
+
+def test_tolerant_json_ignores_think_terminators_inside_unfenced_json_examples():
+    source = (
+        '<think>{"example":"</think>"}\n'
+        '```json\n{"draft":[1}\n```\n'
+        '</think>\n{"answer":42}'
+    )
+    assert repair_json(source) == {"answer": 42}
+
+
+@pytest.mark.parametrize(("example", "separator"), [
+    ('{"draft":["<think>"}', "\n"),
+    ('{"draft":["</think>","<think>"}', " "),
+    ('{"nested":{"draft":["<think>"},"keep":true}', "\n"),
+    ('{"draft":["<think>","label":true}', "\n"),
+    ('{draft:"<think>"}', "\n"),
+    ('{"draft":[- "<think>"]}', "\n"),
+    ('{"draft":["<think>" # note\n]}', "\n"),
+    ('{"draft":[\n"<think>`,\n"other"]}\n```json\n{"draft":[1}\n```', "\n"),
+])
+def test_tolerant_json_discards_unfenced_repairable_thought_examples(example, separator):
+    source = f"<think>Example: {example}</think>{separator}" + '{"answer":42}'
+    assert repair_json(source) == {"answer": 42}
+
+
+def test_tolerant_json_rejects_an_unfenced_repairable_example_without_an_answer():
+    source = '<think>Example: {"draft":["<think>"}</think>'
+    with pytest.raises(json.JSONDecodeError):
+        repair_json(source)
+
+
+def test_tolerant_json_preserves_think_tags_inside_multiline_strings():
+    source = '<think>discard</think>\n{"items":["one\n<think>keep</think>\ntwo"}'
+    assert repair_json(source) == {"items": ["one\n<think>keep</think>\ntwo"]}
+
+
+@pytest.mark.parametrize("wrap", ["{}", "```json\n{}\n```"])
+def test_tolerant_json_preserves_think_tags_inside_repaired_strings(wrap):
+    document = '{"items":["<think>keep</think>","</think>"}'
+    source = '<think>discard me</think>\n' + wrap.format(document)
+    assert repair_json(source) == {"items": ["<think>keep</think>", "</think>"]}
+
+
+def test_tolerant_json_rejects_a_repairable_example_without_an_answer():
+    source = '<think>\n```json\n{"draft":[1}\n```\n</think>'
+    with pytest.raises(json.JSONDecodeError):
+        repair_json(source)
+
 
 def test_extract_from_json_fence_wins():
     text = """blah

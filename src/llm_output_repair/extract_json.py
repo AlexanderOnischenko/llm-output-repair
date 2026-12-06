@@ -7,6 +7,7 @@ import codecs
 from textwrap import dedent
 from typing import Any, Optional, List, Tuple, cast
 
+from ._json_decode import checked_decoder
 from ._limits import MAX_INPUT_CHARS, check_input_size
 
 # Each probe passes a suffix to a scanner that can traverse it end to end.
@@ -124,39 +125,113 @@ def extract_bracketed_json(text: str) -> Optional[str]:
 # think-теги: удаляем вне fences
 # ------------------------------------------------------------
 
-_THINK_OPEN_CLOSE_RE = re.compile(r'<think\b[^>]*>.*?</think\s*>',
-                                  re.IGNORECASE | re.DOTALL)
-_THINK_CLOSE_ONLY_RE = re.compile(r'</think\s*>', re.IGNORECASE)
-_FENCE_RE            = re.compile(r'(^|\n)```(?:\w+)?\n.*?\n```', re.DOTALL)
+_JSON_STRING_TOKEN = r'"(?:[^"\\]|\\[\s\S])*"'
+_FENCED_TOKEN = r"```.*?```"
+_THINK_TAG_TOKENS = r"(?P<opening><think\b[^<>]*>)|(?P<closing></think\s*>)"
+_THINK_TOKENS = re.compile(
+    f"{_FENCED_TOKEN}|{_THINK_TAG_TOKENS}" + r"|(?P<container>[\[{])",
+    re.DOTALL | re.IGNORECASE,
+)
+_RESPONSE_WHITESPACE = re.compile(r"\s*")
+_QUOTED_RESPONSE = re.compile(_JSON_STRING_TOKEN)
 
-def _find_ranges(regex: re.Pattern, text: str) -> List[Tuple[int,int]]:
-    return [(m.start(), m.end()) for m in regex.finditer(text)]
 
-def _masked_ranges(text: str, ranges: List[Tuple[int,int]]) -> List[bool]:
-    mask = [False] * len(text)
-    for a, b in ranges:
-        for i in range(max(0,a), min(len(text), b)):
-            mask[i] = True
-    return mask
+def _repairable_container_span(
+    document: str, decoder: json.JSONDecoder, error: Exception, start: int,
+) -> int | None:
+    """Return the original length of a JSON prefix verified after a syntax edit."""
+    if isinstance(error, json.JSONDecodeError):
+        candidate = _missing_array_closer(document, error, start=start)
+        if candidate is None and "`" in document:
+            candidate = _replace_backtick_closer(document)
+        if candidate is not None:
+            try:
+                _, repaired_end = decoder.raw_decode(candidate)
+            except (ValueError, RecursionError):
+                pass
+            else:
+                # Translate the repaired end back to the source when an
+                # array closer was inserted. Replacing a quote keeps its width.
+                return repaired_end - (len(candidate) - len(document))
+
+    block = extract_bracketed_json(document)
+    if not block or not document.startswith(block):
+        return None
+    if _repair_json_syntax(block) is not None:
+        return len(block)
+
+    # These legacy syntax edits can establish the bounds of a malformed
+    # container. Keep the original bytes for the actual repair.
+    candidate = remove_trailing_commas(quote_unquoted_keys(strip_comments(block)))
+    try:
+        decoder.decode(candidate)
+    except (ValueError, RecursionError):
+        return None
+    return len(block)
+
 
 def remove_think_sections(text: str) -> str:
-    def _remove_all(pattern: re.Pattern, s: str) -> str:
-        fence_ranges = _find_ranges(_FENCE_RE, s)
-        masked = _masked_ranges(s, fence_ranges)
-        out: list[str] = []
-        last = 0
-        for m in pattern.finditer(s):
-            a, b = m.start(), m.end()
-            if any(masked[a:b]):
-                continue
-            out.append(s[last:a])
-            last = b
-        out.append(s[last:])
-        return ''.join(out)
+    """Remove external thought blocks, leaving quoted and fenced data intact."""
+    if "<" not in text:
+        return text
 
-    text = _remove_all(_THINK_OPEN_CLOSE_RE, text)
-    text = _remove_all(_THINK_CLOSE_ONLY_RE, text)
-    return text
+    decoder = json.JSONDecoder(strict=False)
+    remaining = _MAX_CANDIDATE_SEARCH_CHARS
+    parts = []
+    offset = 0
+    depth = 0
+    start = 0
+    scan = 0
+    end = len(text.rstrip())
+    while True:
+        if scan == offset:
+            start_of_response = _RESPONSE_WHITESPACE.match(text, offset).end()
+            if _QUOTED_RESPONSE.fullmatch(text, start_of_response, end):
+                break
+            if text.startswith(r'\"', start_of_response):
+                if _extract_clipped_fenced_json(text[start_of_response:end]) is not None:
+                    break
+
+        token = _THINK_TOKENS.search(text, scan)
+        if token is None:
+            break
+        scan = token.end()
+        if token.lastgroup == "container":
+            # A complete JSON document can contain literal thought tags.
+            # A quote in surrounding prose alone cannot establish that boundary.
+            try:
+                _, scan = decoder.raw_decode(text, token.start())
+            except (ValueError, RecursionError) as error:
+                # Successful probes consume disjoint spans. Bound the work
+                # from malformed examples that can be probed at several starts.
+                remaining -= len(text) - token.start()
+                if remaining < 0:
+                    raise ValueError("JSON thought candidate search limit exceeded") from None
+                document = text[token.start():end]
+                length = _repairable_container_span(document, decoder, error, token.start())
+                if length is not None:
+                    scan = token.start() + length
+                elif depth == 0 and _repair_json_syntax(document) is not None:
+                    # This last repair needs the whole remaining response.
+                    scan = end
+        elif token.lastgroup == "opening":
+            if depth == 0:
+                start = token.start()
+            depth += 1
+        elif token.lastgroup == "closing":
+            if depth == 0:
+                start = token.start()
+            else:
+                depth -= 1
+            if depth == 0:
+                parts.append(text[offset:start])
+                offset = token.end()
+
+    if not parts:
+        return text
+    parts.append(text[offset:])
+    return "".join(parts)
+
 
 # ------------------------------------------------------------
 # «Мягкие» правки (вне строк)
@@ -1129,14 +1204,198 @@ def remove_escaped_quotes_in_keys(text: str) -> str:
 # Основная функция
 # ------------------------------------------------------------
 
+_JSON_MEMBER_BEFORE_COLON = re.compile(r',[ \t\r\n]*"(?:[^"\\]|\\.)*"[ \t\r\n]*\Z')
+_BACKTICK_AT_STRING_END = re.compile(
+    r'^[ \t]*"(?:[^"\\\x00-\x1f]|\\.)*'
+    r'(?P<closer>\x60)(?=[ \t]*(?:,[ \t]*\r?\n[ \t]*"|(?:\r?\n[ \t]*)?\]))',
+    re.MULTILINE,
+)
+_HASH_COMMENT_OR_STRING = re.compile(_JSON_STRING_TOKEN + r'|(?P<unclosed>")|(?P<comment>#[^\r\n]*)')
+_YAML_ITEM_TOKENS = re.compile(
+    _JSON_STRING_TOKEN + r'|(?P<unclosed>")|(?P<delimiter>[\[\]{},])|(?P<marker>-[ \t]+(?="))'
+)
+_CLIPPED_MEMBER_PREFIX = re.compile(r'^"[ \t]*:[ \t\r\n]*')
+_FENCE_OPENING_LINE = re.compile(r'^\x60{3}(?:json)?[ \t]*\r?\n', re.IGNORECASE)
+_FENCE_CLOSING_LINE = re.compile(r'\r?\n[ \t]*\x60{3}[ \t\r\n]*\Z')
+
+
+def _missing_array_closer(
+    document: str, error: json.JSONDecodeError, *, start: int = 0,
+) -> str | None:
+    if error.msg != "Expecting ',' delimiter":
+        return None
+    position = error.pos - start
+    boundary = document[position:position + 1]
+    if boundary == "}":
+        offset = position
+    elif boundary == ":":
+        member = _JSON_MEMBER_BEFORE_COLON.search(document, 0, position)
+        if member is None:
+            return None
+        offset = member.start()
+    else:
+        return None
+    return document[:offset] + "]" + document[offset:]
+
+
+def _replace_backtick_closer(document: str) -> str | None:
+    matches = _BACKTICK_AT_STRING_END.finditer(document)
+    first = next(matches, None)
+    if first is None or next(matches, None) is not None:
+        return None
+    offset = first.start("closer")
+    return document[:offset] + '"' + document[offset + 1:]
+
+
+def _remove_yaml_string_item_markers(document: str, error: json.JSONDecodeError) -> str | None:
+    if error.msg != "Expecting value" or document[error.pos:error.pos + 1] != "-":
+        return None
+
+    parents = []
+    parts = []
+    offset = 0
+    item_start = None
+    for token in _YAML_ITEM_TOKENS.finditer(document):
+        if token.lastgroup == "unclosed":
+            return None
+        if token.lastgroup == "marker":
+            if item_start is not None and not document[item_start:token.start()].strip(" \r\n\t"):
+                parts.append(document[offset:token.start()])
+                offset = token.end()
+        item_start = None
+
+        if token.lastgroup == "delimiter":
+            delimiter = token.group()
+            if delimiter in "[{":
+                parents.append(delimiter)
+            elif delimiter in "]}":
+                if not parents or parents.pop() != ("[" if delimiter == "]" else "{"):
+                    return None
+            if delimiter in "[," and parents and parents[-1] == "[":
+                item_start = token.end()
+
+    if not parts:
+        return None
+    parts.append(document[offset:])
+    return "".join(parts)
+
+
+def _strip_hash_comments(document: str) -> str | None:
+    parts = []
+    offset = 0
+    for token in _HASH_COMMENT_OR_STRING.finditer(document):
+        if token.lastgroup == "unclosed":
+            return None
+        if token.lastgroup == "comment":
+            parts.append(document[offset:token.start()])
+            offset = token.end()
+    if not parts:
+        return None
+    parts.append(document[offset:])
+    return "".join(parts)
+
+
+def _repair_json_syntax(document: str) -> dict | list | None:
+    """Try local edits on the intact payload and decode the entire candidate."""
+    if not document.startswith(("{", "[")) or not document.endswith(("}", "]")):
+        return None
+    decoder = checked_decoder(strict=False)
+    try:
+        decoder.decode(document)
+    except json.JSONDecodeError as error:
+        candidate = _missing_array_closer(document, error) or _remove_yaml_string_item_markers(
+            document, error
+        )
+    except (ValueError, RecursionError):
+        return None
+    else:
+        return None
+
+    if candidate is None and "`" in document:
+        candidate = _replace_backtick_closer(document)
+    if candidate is not None:
+        try:
+            return decoder.decode(candidate)
+        except (ValueError, RecursionError):
+            pass
+
+    if "#" not in document:
+        return None
+    candidate = _strip_hash_comments(document)
+    if candidate is None:
+        return None
+    try:
+        value, end = decoder.raw_decode(candidate)
+    except (ValueError, RecursionError):
+        return None
+    # Permit the existing redundant-brace repair only after a complete root.
+    if candidate[end:].strip(" \r\n\t") in ("", "}"):
+        return value
+    return None
+
+
+def _extract_clipped_fenced_json(document: str) -> str | None:
+    """Undo one clipped JSON-string layer and return the payload up to the fence."""
+    if not document.startswith(r'\"') or not document.endswith("}"):
+        return None
+    encoded = document[:-1].rstrip(" \t\r\n")
+    if not encoded.endswith('"'):
+        return None
+    try:
+        decoded = json.loads('"' + encoded)
+    except ValueError:
+        return None
+    prefix = _CLIPPED_MEMBER_PREFIX.match(decoded)
+    if prefix is None:
+        return None
+    content = decoded[prefix.end():]
+    opening = _FENCE_OPENING_LINE.match(content)
+    if opening is not None:
+        content = content[opening.end():]
+    closing = _FENCE_CLOSING_LINE.search(content)
+    if closing is None:
+        return None
+    payload = content[:closing.start()].strip(" \t\r\n")
+    return payload if payload.startswith(("{", "[")) else None
+
+
+def _decode_clipped_fenced_json(payload: str) -> dict | list:
+    """Decode the whole recognized payload, allowing one surplus envelope brace."""
+    decoder = checked_decoder()
+    try:
+        return decoder.decode(payload)
+    except json.JSONDecodeError as error:
+        if error.msg == "Extra data" and payload[error.pos:].strip(" \t\r\n") == "}":
+            return decoder.decode(payload[:error.pos])
+        repaired = _repair_json_syntax(payload)
+        if repaired is None and payload.endswith("}"):
+            repaired = _repair_json_syntax(payload[:-1].rstrip(" \t\r\n"))
+        if repaired is not None:
+            return repaired
+        raise
+
+
 def extract_json_new(raw: str) -> str:
     """
     Достаёт JSON из текста/фенсов, аккуратно снимает «слои», чинит только
     внестроковые артефакты и возвращает pretty JSON (ensure_ascii=False).
     """
     check_input_size(raw, "JSON")
-    content = dedent(raw).strip()
-    content = remove_think_sections(content)
+    content = remove_think_sections(raw)
+    # Use the intact answer before heuristics that may reinterpret strings
+    # or select a smaller balanced fragment from a malformed document.
+    source = content.strip()
+    clipped = _extract_clipped_fenced_json(source)
+    if clipped is not None:
+        restored = _decode_clipped_fenced_json(clipped)
+        return json.dumps(restored, indent=2, ensure_ascii=False)
+    if not source.startswith(("{", "[")):
+        source = _extract_fenced_json(source) or _extract_any_fence(source) or source
+    restored = _repair_json_syntax(source)
+    if restored is not None:
+        return json.dumps(restored, indent=2, ensure_ascii=False)
+
+    content = dedent(content).strip()
 
     # Берём fenced-JSON если он есть, иначе — весь текст (без прежнего раннего "выреза блока")
     seed = _extract_fenced_json(content) or content
