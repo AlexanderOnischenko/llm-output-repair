@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.1
+
+### Fixed
+
+- JSON TOLERANT recovers missing array closers, YAML-style markers before
+  string items, backtick string closers, and hash comments in supported cases.
+- JSON TOLERANT validates the full payload in recognized clipped Markdown
+  fences and skips external `<think>` blocks before selecting a repair candidate.
+  Literal tags in recognized JSON strings and Markdown examples retain their
+  meaning even when nearby prose contains unmatched quotes.
+- YAML TOLERANT repairs prose quotes and aligns overindented scalar entries
+  between matching siblings. The repairs preserve literal scalar content and
+  reject duplicate explicit mapping keys while allowing YAML merge overrides.
+
 ## 0.4.0
 
 - SAFE recognizes a strict object followed by a labeled JSON fence containing

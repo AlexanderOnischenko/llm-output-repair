@@ -1,7 +1,7 @@
 # Structured Output Repair publication
 
 The release candidate uses the distribution name `structured-output-repair` and the
-version `0.4.0`. The import is `llm_output_repair` and the CLI is
+version `0.4.1`. The import is `llm_output_repair` and the CLI is
 `llm-repair`.
 ## Owner prerequisites
 
@@ -41,7 +41,7 @@ python -m venv /tmp/structured-output-repair-build
 To verify that the intended tag matches the distribution version:
 
 ```sh
-/tmp/structured-output-repair-build/bin/python scripts/check_distributions.py dist --release-tag v0.4.0
+/tmp/structured-output-repair-build/bin/python scripts/check_distributions.py dist --release-tag v0.4.1
 ```
 
 Use a fresh environment for each archive. From an empty working directory,
@@ -56,8 +56,8 @@ Review and integrate the signed-off commit through the project's normal
 review process. Create the release tag on that exact commit and push it:
 
 ```sh
-git tag -a v0.4.0 <approved-commit> -m 'Structured Output Repair 0.4.0'
-git push origin refs/tags/v0.4.0
+git tag -a v0.4.1 <approved-commit> -m 'Structured Output Repair 0.4.1'
+git push origin refs/tags/v0.4.1
 ```
 
 On a tag push, `pypi-publish.yml` builds from the tagged commit and waits for
