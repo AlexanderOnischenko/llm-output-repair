@@ -136,13 +136,29 @@ _RESPONSE_WHITESPACE = re.compile(r"\s*")
 _QUOTED_RESPONSE = re.compile(_JSON_STRING_TOKEN)
 
 
-def _repairable_response_span(document: str, decoder: json.JSONDecoder) -> int | None:
-    if _repair_json_syntax(document) is not None:
-        return len(document)
+def _repairable_container_span(
+    document: str, decoder: json.JSONDecoder, error: Exception, start: int,
+) -> int | None:
+    """Return the original length of a JSON prefix verified after a syntax edit."""
+    if isinstance(error, json.JSONDecodeError):
+        candidate = _missing_array_closer(document, error, start=start)
+        if candidate is None and "`" in document:
+            candidate = _replace_backtick_closer(document)
+        if candidate is not None:
+            try:
+                _, repaired_end = decoder.raw_decode(candidate)
+            except (ValueError, RecursionError):
+                pass
+            else:
+                # Translate the repaired end back to the source when an
+                # array closer was inserted. Replacing a quote keeps its width.
+                return repaired_end - (len(candidate) - len(document))
 
     block = extract_bracketed_json(document)
     if not block or not document.startswith(block):
         return None
+    if _repair_json_syntax(block) is not None:
+        return len(block)
 
     # These legacy syntax edits can establish the bounds of a malformed
     # container. Keep the original bytes for the actual repair.
@@ -185,16 +201,19 @@ def remove_think_sections(text: str) -> str:
             # A quote in surrounding prose alone cannot establish that boundary.
             try:
                 _, scan = decoder.raw_decode(text, token.start())
-            except (ValueError, RecursionError):
+            except (ValueError, RecursionError) as error:
                 # Successful probes consume disjoint spans. Bound the work
                 # from malformed examples that can be probed at several starts.
                 remaining -= len(text) - token.start()
                 if remaining < 0:
                     raise ValueError("JSON thought candidate search limit exceeded") from None
-                if depth == 0:
-                    length = _repairable_response_span(text[token.start():end], decoder)
-                    if length is not None:
-                        scan = token.start() + length
+                document = text[token.start():end]
+                length = _repairable_container_span(document, decoder, error, token.start())
+                if length is not None:
+                    scan = token.start() + length
+                elif depth == 0 and _repair_json_syntax(document) is not None:
+                    # This last repair needs the whole remaining response.
+                    scan = end
         elif token.lastgroup == "opening":
             if depth == 0:
                 start = token.start()
@@ -1200,14 +1219,17 @@ _FENCE_OPENING_LINE = re.compile(r'^\x60{3}(?:json)?[ \t]*\r?\n', re.IGNORECASE)
 _FENCE_CLOSING_LINE = re.compile(r'\r?\n[ \t]*\x60{3}[ \t\r\n]*\Z')
 
 
-def _missing_array_closer(document: str, error: json.JSONDecodeError) -> str | None:
+def _missing_array_closer(
+    document: str, error: json.JSONDecodeError, *, start: int = 0,
+) -> str | None:
     if error.msg != "Expecting ',' delimiter":
         return None
-    boundary = document[error.pos:error.pos + 1]
+    position = error.pos - start
+    boundary = document[position:position + 1]
     if boundary == "}":
-        offset = error.pos
+        offset = position
     elif boundary == ":":
-        member = _JSON_MEMBER_BEFORE_COLON.search(document, 0, error.pos)
+        member = _JSON_MEMBER_BEFORE_COLON.search(document, 0, position)
         if member is None:
             return None
         offset = member.start()

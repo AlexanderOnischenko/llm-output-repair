@@ -394,6 +394,27 @@ def test_tolerant_json_ignores_think_terminators_inside_unfenced_json_examples()
     assert repair_json(source) == {"answer": 42}
 
 
+@pytest.mark.parametrize(("example", "separator"), [
+    ('{"draft":["<think>"}', "\n"),
+    ('{"draft":["</think>","<think>"}', " "),
+    ('{"nested":{"draft":["<think>"},"keep":true}', "\n"),
+    ('{"draft":["<think>","label":true}', "\n"),
+    ('{draft:"<think>"}', "\n"),
+    ('{"draft":[- "<think>"]}', "\n"),
+    ('{"draft":["<think>" # note\n]}', "\n"),
+    ('{"draft":[\n"<think>`,\n"other"]}\n```json\n{"draft":[1}\n```', "\n"),
+])
+def test_tolerant_json_discards_unfenced_repairable_thought_examples(example, separator):
+    source = f"<think>Example: {example}</think>{separator}" + '{"answer":42}'
+    assert repair_json(source) == {"answer": 42}
+
+
+def test_tolerant_json_rejects_an_unfenced_repairable_example_without_an_answer():
+    source = '<think>Example: {"draft":["<think>"}</think>'
+    with pytest.raises(json.JSONDecodeError):
+        repair_json(source)
+
+
 def test_tolerant_json_preserves_think_tags_inside_multiline_strings():
     source = '<think>discard</think>\n{"items":["one\n<think>keep</think>\ntwo"}'
     assert repair_json(source) == {"items": ["one\n<think>keep</think>\ntwo"]}
