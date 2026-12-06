@@ -128,14 +128,30 @@ def extract_bracketed_json(text: str) -> Optional[str]:
 _JSON_STRING_TOKEN = r'"(?:[^"\\]|\\[\s\S])*"'
 _FENCED_TOKEN = r"```.*?```"
 _THINK_TAG_TOKENS = r"(?P<opening><think\b[^<>]*>)|(?P<closing></think\s*>)"
-_RESPONSE_TOKENS = re.compile(
-    f"{_FENCED_TOKEN}|{_JSON_STRING_TOKEN}|{_THINK_TAG_TOKENS}",
-    re.DOTALL | re.IGNORECASE,
-)
-_THOUGHT_TOKENS = re.compile(
+_THINK_TOKENS = re.compile(
     f"{_FENCED_TOKEN}|{_THINK_TAG_TOKENS}" + r"|(?P<container>[\[{])",
     re.DOTALL | re.IGNORECASE,
 )
+_RESPONSE_WHITESPACE = re.compile(r"\s*")
+_QUOTED_RESPONSE = re.compile(_JSON_STRING_TOKEN)
+
+
+def _repairable_response_span(document: str, decoder: json.JSONDecoder) -> int | None:
+    if _repair_json_syntax(document) is not None:
+        return len(document)
+
+    block = extract_bracketed_json(document)
+    if not block or not document.startswith(block):
+        return None
+
+    # These legacy syntax edits can establish the bounds of a malformed
+    # container. Keep the original bytes for the actual repair.
+    candidate = remove_trailing_commas(quote_unquoted_keys(strip_comments(block)))
+    try:
+        decoder.decode(candidate)
+    except (ValueError, RecursionError):
+        return None
+    return len(block)
 
 
 def remove_think_sections(text: str) -> str:
@@ -150,15 +166,23 @@ def remove_think_sections(text: str) -> str:
     depth = 0
     start = 0
     scan = 0
+    end = len(text.rstrip())
     while True:
-        tokens = _THOUGHT_TOKENS if depth else _RESPONSE_TOKENS
-        token = tokens.search(text, scan)
+        if scan == offset:
+            start_of_response = _RESPONSE_WHITESPACE.match(text, offset).end()
+            if _QUOTED_RESPONSE.fullmatch(text, start_of_response, end):
+                break
+            if text.startswith(r'\"', start_of_response):
+                if _extract_clipped_fenced_json(text[start_of_response:end]) is not None:
+                    break
+
+        token = _THINK_TOKENS.search(text, scan)
         if token is None:
             break
         scan = token.end()
         if token.lastgroup == "container":
-            # A complete JSON example can contain literal thought tags.
-            # Standalone quotation marks in thought prose carry no such evidence.
+            # A complete JSON document can contain literal thought tags.
+            # A quote in surrounding prose alone cannot establish that boundary.
             try:
                 _, scan = decoder.raw_decode(text, token.start())
             except (ValueError, RecursionError):
@@ -167,6 +191,10 @@ def remove_think_sections(text: str) -> str:
                 remaining -= len(text) - token.start()
                 if remaining < 0:
                     raise ValueError("JSON thought candidate search limit exceeded") from None
+                if depth == 0:
+                    length = _repairable_response_span(text[token.start():end], decoder)
+                    if length is not None:
+                        scan = token.start() + length
         elif token.lastgroup == "opening":
             if depth == 0:
                 start = token.start()

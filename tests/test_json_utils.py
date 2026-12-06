@@ -357,6 +357,34 @@ def test_tolerant_json_discards_thoughts_with_unmatched_prose_quotes(separator):
     assert repair_json(source) == {"answer": 42}
 
 
+@pytest.mark.parametrize("separator", ["\n", " "])
+def test_tolerant_json_discards_thoughts_after_an_unmatched_preamble_quote(separator):
+    source = 'A lone " marker. <think>{"draft":1}</think>' + separator + '{"answer":42}'
+    assert repair_json(source) == {"answer": 42}
+
+
+@pytest.mark.parametrize("document", [
+    '{item: "<think>literal</think>"}',
+    '{"item": /* note */ "<think>literal</think>"}',
+    '{"item":"<think>literal</think>",}',
+])
+def test_tolerant_json_preserves_think_tags_through_legacy_syntax_repairs(document):
+    source = '<think>discard</think>\n' + document
+    assert repair_json(source) == {"item": "<think>literal</think>"}
+
+
+def test_tolerant_json_preserves_think_tags_in_a_quoted_response():
+    document = '{"item":"<think>literal</think>"}'
+    source = '<think>discard</think>\n' + json.dumps(document)
+    assert repair_json(source) == {"item": "<think>literal</think>"}
+
+
+def test_tolerant_json_preserves_think_tags_in_a_clipped_quoted_response():
+    envelope = '\": {"item":"<think>literal</think>"}\n}\n```'
+    source = '<think>discard</think>\n' + json.dumps(envelope)[1:] + '}'
+    assert repair_json(source) == {"item": "<think>literal</think>"}
+
+
 def test_tolerant_json_ignores_think_terminators_inside_unfenced_json_examples():
     source = (
         '<think>{"example":"</think>"}\n'
